@@ -382,8 +382,8 @@ uid from the socket's peer credentials:
   `cron edit` of `work_dir`, are refused too. `cron edit` of a job that
   carries a `mode` is refused whatever the field, and so are `cron exec`
   and `cron run` of such a job; the schedule still runs it. `/relay/send` works only `from` one of its projects
-  that is bound in the chat. `/signoff/send` answers a session of another
-  project as if it did not exist. `/sessions`, `/relay/bind` and
+  that is bound in the chat. `/signoff/send` and `/signoff/withdraw`
+  answer a session of another project as if it did not exist. `/sessions`, `/relay/bind` and
   `/relay/binding` are refused.
 
 While no project sets `run_as_user`, the socket stays mode `0600`. With
