@@ -305,6 +305,9 @@ level = "info" # debug, info, warn, error
 #        socket" in docs/usage.md) / forbidden：调用方不是任何项目的 agent
 #   404  no live agent session for session_key in the caller's projects /
 #        调用方的项目中 session_key 没有存活的 agent 会话
+#   409  request_id and nonce were already used, or a card of session_key with
+#        this request_id waits to be posted or clicked / request_id 与 nonce
+#        已使用过，或 session_key 中该 request_id 的卡片仍在等待发出或点击
 #   422  the project has no run_as_user, or its platform cannot show signoff cards
 #        项目未设置 run_as_user，或其平台不支持签核卡片
 #   A program started from a cron or timer job that runs in a new session per run
@@ -318,6 +321,20 @@ level = "info" # debug, info, warn, error
 #
 # A newer card in the same thread replaces every older open card there.
 # 同一线程中较新的卡片会替换该线程中所有较早的未决卡片。
+#
+# Withdraw: POST /signoff/withdraw {"session_key": "...", "request_id": "r1"}
+# takes back a card nobody clicked yet, with the same caller checks as
+# /signoff/send. A card not yet posted is never posted; a posted one is drawn
+# as replaced.
+# 撤回：POST /signoff/withdraw {"session_key": "...", "request_id": "r1"}
+# 撤回尚无人点击的卡片，调用方校验与 /signoff/send 相同。尚未发出的卡片不会再
+# 发出；已发出的卡片显示为已被替换。
+# Answers / 响应:
+#   200 {"status":"withdrawn"}
+#   400  malformed request / 请求格式错误
+#   403  as for /signoff/send / 同 /signoff/send
+#   404  no live agent session for session_key, or no such card waits /
+#        session_key 没有存活的 agent 会话，或没有对应的待处理卡片
 #
 # signoff_exec runs when Approve is clicked, as the project's run_as_user (as
 # cc-connect's own user when the project has none), through the project's shell
@@ -338,12 +355,12 @@ level = "info" # debug, info, warn, error
 #   进程组会被终止；未设置 run_as_user 时，命令退出时也会如此，后台子进程不会继续运行。
 #   cc-connect 停止时，进程组会被终止且不会报告结果，因此发布操作必须是全有或全无。
 #
-# After every outcome the agent gets a turn in the card's session whose text is:
-# 每个结果之后，agent 会在卡片所在会话中收到一轮消息，内容为：
+# After a click the agent gets a turn in the card's session whose text is:
+# 点击之后，agent 会在卡片所在会话中收到一轮消息，内容为：
 #   Signoff <request_id>: <published|refused|cancelled|failed>
-#   Signoff <request_id>: replaced by <newer request_id>
-# plus, on a second line, the command's message when there is one.
-# 若命令返回了 message，则在第二行附上。
+# plus, on a second line, the command's message when there is one. A replaced
+# or withdrawn card brings no turn.
+# 若命令返回了 message，则在第二行附上。被替换或撤回的卡片不会带来新的一轮消息。
 #
 # [[projects]]
 # name = "publishing"

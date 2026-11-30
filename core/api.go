@@ -852,7 +852,7 @@ func (s *APIServer) handleTimerDel(w http.ResponseWriter, r *http.Request) {
 
 // ── Signoff API ──────────────────────────────────────────────
 
-// signoffBodyLimit caps the /signoff/send request body.
+// signoffBodyLimit caps the request body of the signoff routes.
 const signoffBodyLimit = 1 << 20
 
 // handleSignoffSend accepts a signoff card for the thread of session_key. It
@@ -875,6 +875,62 @@ func (s *APIServer) handleSignoffSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	engine, target, ok := s.signoffEngine(w, r, req.SessionKey, req.RequestID)
+	if !ok {
+		return
+	}
+	if engine.runAsUser() == "" {
+		http.Error(w, "project has no run_as_user", http.StatusUnprocessableEntity)
+		return
+	}
+	if _, ok := target.platform.(SignoffCardPlatform); !ok {
+		http.Error(w, fmt.Sprintf("platform %q cannot show signoff cards", target.platform.Name()), http.StatusUnprocessableEntity)
+		return
+	}
+	if err := engine.acceptSignoff(target, req); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	apiJSON(w, http.StatusOK, map[string]string{"status": "posted"})
+}
+
+// handleSignoffWithdraw takes back a card of session_key that waits for a
+// click. The card is drawn as a replaced one and the agent gets no report.
+func (s *APIServer) handleSignoffWithdraw(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		SessionKey string `json:"session_key"`
+		RequestID  string `json:"request_id"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, signoffBodyLimit))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.SessionKey == "" || req.RequestID == "" {
+		http.Error(w, "session_key and request_id are required", http.StatusBadRequest)
+		return
+	}
+	engine, _, ok := s.signoffEngine(w, r, req.SessionKey, req.RequestID)
+	if !ok {
+		return
+	}
+	if !engine.withdrawSignoff(r.Context(), req.SessionKey, req.RequestID) {
+		http.Error(w, "no open signoff card for request_id", http.StatusNotFound)
+		return
+	}
+	apiJSON(w, http.StatusOK, map[string]string{"status": "withdrawn"})
+}
+
+// signoffEngine finds the engine running the live agent of sessionKey that
+// r's caller runs under, among the projects the caller may act for. ok is
+// false once w holds the answer: 404 with no such live session, 403 when the
+// caller is under none of their agents.
+func (s *APIServer) signoffEngine(w http.ResponseWriter, r *http.Request, sessionKey, requestID string) (engine *Engine, target signoffTarget, ok bool) {
 	s.mu.RLock()
 	names := slices.Sorted(maps.Keys(s.engines))
 	engines := make([]*Engine, 0, len(names))
@@ -889,44 +945,26 @@ func (s *APIServer) handleSignoffSend(w http.ResponseWriter, r *http.Request) {
 	}
 	caller := requestCaller(r)
 	live := false
-	var engine *Engine
-	var target signoffTarget
 	for i, e := range engines {
 		if !caller.allows(names[i]) {
 			continue
 		}
-		t, ok := e.signoffTarget(req.SessionKey)
+		t, ok := e.signoffTarget(sessionKey)
 		if !ok {
 			continue
 		}
 		live = true
 		if callerUnder(r, t.agentPid) {
-			engine, target = e, t
-			break
+			return e, t, true
 		}
 	}
 	if !live {
 		http.Error(w, "no live session for session_key", http.StatusNotFound)
-		return
+		return nil, target, false
 	}
-	if engine == nil {
-		slog.Warn("signoff: caller is not under the session's agent", "session_key", req.SessionKey, "request_id", req.RequestID)
-		http.Error(w, "caller is not under the agent of session_key", http.StatusForbidden)
-		return
-	}
-	if engine.runAsUser() == "" {
-		http.Error(w, "project has no run_as_user", http.StatusUnprocessableEntity)
-		return
-	}
-	if _, ok := target.platform.(SignoffCardPlatform); !ok {
-		http.Error(w, fmt.Sprintf("platform %q cannot show signoff cards", target.platform.Name()), http.StatusUnprocessableEntity)
-		return
-	}
-	if !engine.acceptSignoff(target, req) {
-		http.Error(w, "request_id and nonce were already used", http.StatusConflict)
-		return
-	}
-	apiJSON(w, http.StatusOK, map[string]string{"status": "posted"})
+	slog.Warn("signoff: caller is not under the session's agent", "session_key", sessionKey, "request_id", requestID)
+	http.Error(w, "caller is not under the agent of session_key", http.StatusForbidden)
+	return nil, target, false
 }
 
 // ── Relay API ──────────────────────────────────────────────────
