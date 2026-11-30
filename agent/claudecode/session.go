@@ -590,6 +590,8 @@ func (cs *claudeSession) handleReadLoopLine(line string) {
 		cs.handleResult(raw)
 	case "control_request":
 		cs.handleControlRequest(raw)
+	case "rate_limit_event":
+		cs.handleRateLimit(raw)
 	case "control_cancel_request":
 		requestID, _ := raw["request_id"].(string)
 		slog.Debug("claudeSession: permission cancelled", "request_id", requestID)
@@ -619,6 +621,73 @@ func resultSubtype(raw map[string]any) string {
 		return s
 	}
 	return ""
+}
+
+// handleRateLimit logs Claude Code's report on the account's usage window.
+// Log alerts match on the message and attribute names.
+func (cs *claudeSession) handleRateLimit(raw map[string]any) {
+	info, _ := raw["rate_limit_info"].(map[string]any)
+	status, _ := info["status"].(string)
+	window, _ := info["rateLimitType"].(string)
+
+	attrs := []any{"agent_session", cs.CurrentSessionID()}
+	if status != "" {
+		attrs = append(attrs, "status", status)
+	}
+	if window != "" {
+		attrs = append(attrs, "window", window)
+	}
+	if u, ok := rateLimitUtilization(info, window); ok {
+		attrs = append(attrs, "utilization", u)
+	}
+	if secs, ok := info["resetsAt"].(float64); ok {
+		attrs = append(attrs, "resets_at", time.Unix(int64(secs), 0))
+	}
+	if overage, ok := info["overageStatus"].(string); ok {
+		attrs = append(attrs, "overage_status", overage)
+	}
+
+	level := slog.LevelWarn
+	switch status {
+	case "allowed":
+		level = slog.LevelInfo
+	case "rejected":
+		level = slog.LevelError
+	}
+	slog.Log(cs.ctx, level, "claude usage limit", attrs...)
+}
+
+// logFailedTurn logs a turn that Claude Code reports as ended in an error.
+// Log alerts match on the message and attribute names.
+func (cs *claudeSession) logFailedTurn(raw map[string]any) {
+	isError, _ := raw["is_error"].(bool)
+	subtype := resultSubtype(raw)
+	if !isError && !strings.HasPrefix(subtype, "error_") {
+		return
+	}
+	text, _ := raw["result"].(string)
+	if text == "" {
+		if errs, ok := raw["errors"].([]any); ok && len(errs) > 0 {
+			text, _ = errs[0].(string)
+		}
+	}
+	if r := []rune(text); len(r) > 200 {
+		text = string(r[:200])
+	}
+	slog.ErrorContext(cs.ctx, "claude turn failed", "agent_session", cs.CurrentSessionID(), "subtype", subtype, "error", text)
+}
+
+// rateLimitUtilization returns the used share of the window. Claude Code sends
+// it at the top level only from the warning threshold on; below that it is
+// only in the per-window breakdown.
+func rateLimitUtilization(info map[string]any, window string) (float64, bool) {
+	if u, ok := info["utilization"].(float64); ok {
+		return u, true
+	}
+	windows, _ := info["unifiedWindows"].(map[string]any)
+	w, _ := windows[window].(map[string]any)
+	u, ok := w["utilization"].(float64)
+	return u, ok
 }
 
 func (cs *claudeSession) handleSystem(raw map[string]any) {
@@ -854,6 +923,8 @@ func (cs *claudeSession) handleResult(raw map[string]any) {
 	isCompaction := isCompactionResult(raw)
 	if isCompaction {
 		slog.Info("claudeSession: mid-turn compaction event; continuing turn", "subtype", resultSubtype(raw))
+	} else {
+		cs.logFailedTurn(raw)
 	}
 
 	// Aggregated usage across all sub-calls in this turn — used for billing-
