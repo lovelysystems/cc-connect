@@ -32,18 +32,19 @@ const (
 // projectCommandOutput returns what a framed command printed between the
 // begin marker line and the end marker, on one stream or on both read through
 // one writer. Output cut off before the end marker is kept up to where it
-// stops.
+// stops. Output without a begin marker line comes back whole, since the
+// script never started and what sudo or the login shell printed explains why.
 func projectCommandOutput(out []byte) []byte {
 	begin := []byte(projectCmdBeginMarker + "\n")
 	start := 0
 	if !bytes.HasPrefix(out, begin) {
 		i := bytes.Index(out, append([]byte("\n"), begin...))
 		if i < 0 {
-			return nil
+			return out
 		}
 		start = i + 1
 	}
-	rest := bytes.TrimPrefix(out[start+len(begin):], begin)
+	rest := bytes.TrimPrefix(out[start+len(begin):], append([]byte("\n"), begin...))
 	if stop := bytes.Index(rest, []byte("\n"+projectCmdEndMarker+"\n")); stop >= 0 {
 		return rest[:stop]
 	}

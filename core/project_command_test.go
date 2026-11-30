@@ -45,10 +45,12 @@ func TestCommandLineWriter(t *testing.T) {
 func TestProjectCommandOutput(t *testing.T) {
 	const b, e = projectCmdBeginMarker, projectCmdEndMarker
 	for in, want := range map[string]string{
-		"noise\n" + b + "\n{\"a\":1}\n\n" + e + "\nlogout\n": "{\"a\":1}\n",
-		b + "\nno newline\n" + e + "\n":                      "no newline",
-		"x" + b + "\nnot at line start":                      "",
-		"noise\n" + b + "\ncut off":                          "cut off",
+		"noise\n" + b + "\n{\"a\":1}\n\n" + e + "\nlogout\n":             "{\"a\":1}\n",
+		b + "\nno newline\n" + e + "\n":                                  "no newline",
+		"x" + b + "\nnot at line start":                                  "x" + b + "\nnot at line start",
+		"sudo: a password is required\n":                                 "sudo: a password is required\n",
+		"noise\n" + b + "\ncut off":                                      "cut off",
+		"noise\n" + b + "\n\n" + b + "\nout\n\n" + e + "\n\n" + e + "\n": "out\n",
 	} {
 		if got := string(projectCommandOutput([]byte(in))); got != want {
 			t.Errorf("projectCommandOutput(%q) = %q, want %q", in, got, want)

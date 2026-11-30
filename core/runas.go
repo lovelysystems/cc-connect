@@ -322,7 +322,8 @@ const (
 // projectCommandScript runs the command in the project command variables as
 // the target and frames its output with the marker lines. sudo -i joins argv
 // into one line for the login shell, so the script stays on one line and
-// reads every variable as "${NAME}".
+// reads every variable as "${NAME}". Each begin marker follows a newline, so
+// it starts a line of its own after login shell text that has none.
 //
 // The command runs in the background, in a process group of its own (setsid,
 // else job control), and keeps the script's stdin through fd 3; a background
@@ -339,7 +340,7 @@ func projectCommandScript(pwsh bool) string {
 		run += `-NoProfile -ExecutionPolicy Bypass `
 	}
 	run += `"${` + projectCmdFlagEnv + `}" "${` + projectCmdTextEnv + `}" <&3 3<&- &`
-	begin := `printf '%s\n' '` + projectCmdBeginMarker + `'`
+	begin := `printf '\n%s\n' '` + projectCmdBeginMarker + `'`
 	end := `printf "\n%s\n" "` + projectCmdEndMarker + `"`
 	kill := func(sig string) string {
 		return `kill -s ` + sig + ` -- -"${p}" 2>/dev/null || kill -s ` + sig + ` "${p}" 2>/dev/null; `

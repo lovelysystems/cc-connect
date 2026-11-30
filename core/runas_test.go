@@ -295,7 +295,8 @@ func TestVerifyRunAsUserCheap_CacheHit(t *testing.T) {
 // variables set. In record mode it runs nothing; in fail mode it refuses
 // every call; in exists mode every write exits with the "exists" code. In
 // noisy mode it stays the parent the way sudo does, passes TERM on to the
-// login shell, and prints on stdout and stderr before and after the command;
+// login shell, and prints on stdout and stderr before and after the command,
+// ending what it prints before without a newline;
 // that login shell runs one more command after the given one, so it does not
 // replace itself with it.
 // Quoting mistakes show only when /bin/sh is dash (Linux CI): macOS bash 3.2
@@ -350,6 +351,8 @@ if [ "$mode" != noisy ]; then
 	exec env -i "$@" /bin/sh -c "$joined"
 fi
 echo "fake login profile noise on stderr" >&2
+printf 'fake profile text without newline'
+printf 'fake profile text without newline on stderr' >&2
 exec 3<&0
 env -i "$@" /bin/sh -c "$joined; :" <&3 &
 child=$!
