@@ -25,11 +25,15 @@ type CommandRegistry struct {
 	mu        sync.RWMutex
 	commands  map[string]*CustomCommand // from config.toml or runtime add
 	agentDirs []string                  // directories to scan for *.md command files
+	// fileOwner is the uid passed to readUnlinkedFile for an agent command
+	// file. -1 reads every file.
+	fileOwner int
 }
 
 func NewCommandRegistry() *CommandRegistry {
 	return &CommandRegistry{
-		commands: make(map[string]*CustomCommand),
+		commands:  make(map[string]*CustomCommand),
+		fileOwner: -1,
 	}
 }
 
@@ -75,6 +79,14 @@ func (r *CommandRegistry) SetAgentDirs(dirs []string) {
 	r.agentDirs = dirs
 }
 
+// SetFileOwner makes the registry read only an agent command file that
+// readUnlinkedFile accepts for uid. With -1 it reads every file.
+func (r *CommandRegistry) SetFileOwner(uid int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fileOwner = uid
+}
+
 // Resolve looks up a command by name. Config commands take priority, then
 // agent command directories are scanned for a matching .md file.
 // Hyphens and underscores are treated as equivalent so that Telegram-sanitized
@@ -96,6 +108,7 @@ func (r *CommandRegistry) Resolve(name string) (*CustomCommand, bool) {
 			return c, true
 		}
 	}
+	fileOwner := r.fileOwner
 	r.mu.RUnlock()
 
 	// Scan agent command directories; try both original name and hyphenated variant
@@ -114,7 +127,7 @@ func (r *CommandRegistry) Resolve(name string) (*CustomCommand, bool) {
 			if err != nil || !strings.HasPrefix(absPath, absDir+string(filepath.Separator)) {
 				continue
 			}
-			data, err := os.ReadFile(mdPath)
+			data, err := readAgentFile(mdPath, fileOwner)
 			if err != nil {
 				continue
 			}
@@ -163,7 +176,7 @@ func (r *CommandRegistry) ListAll() []*CustomCommand {
 			seen[strings.ToLower(name)] = true
 
 			desc := ""
-			data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			data, err := readAgentFile(filepath.Join(dir, entry.Name()), r.fileOwner)
 			if err == nil {
 				first, _, _ := strings.Cut(strings.TrimSpace(string(data)), "\n")
 				if len([]rune(first)) > 60 {

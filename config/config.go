@@ -568,9 +568,10 @@ type ProjectConfig struct {
 	Shell string `toml:"shell,omitempty"`
 	// ShellProfile overrides the global shell_profile for this project.
 	ShellProfile string `toml:"shell_profile,omitempty"`
-	// SignoffExec is the shell command run as cc-connect's own user when an
-	// editor approves a signoff card. It reads the click as JSON on stdin and
-	// answers the outcome as JSON on stdout.
+	// SignoffExec is the shell command run when an editor approves a signoff
+	// card, as the project's run_as_user when one is set and as cc-connect's
+	// own user otherwise. It reads the click as JSON on stdin and answers the
+	// outcome as JSON on stdout.
 	SignoffExec string `toml:"signoff_exec,omitempty"`
 }
 
@@ -654,6 +655,13 @@ func load(path string) (*Config, error) {
 		} else {
 			cfg.DataDir = ".cc-connect"
 		}
+	}
+	// The API socket and the agents' CC_DATA_DIR use this path, and an agent
+	// under run_as_user starts in another folder.
+	if abs, err := filepath.Abs(cfg.DataDir); err == nil {
+		cfg.DataDir = abs
+	} else {
+		slog.Warn("config: data_dir left relative", "data_dir", cfg.DataDir, "error", err)
 	}
 	cfg.AttachmentSend = strings.ToLower(strings.TrimSpace(cfg.AttachmentSend))
 	if cfg.AttachmentSend == "" {

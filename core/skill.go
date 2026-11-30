@@ -1,7 +1,9 @@
 package core
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -23,12 +25,16 @@ type Skill struct {
 type SkillRegistry struct {
 	mu   sync.RWMutex
 	dirs []string
+	// fileOwner is the uid a SKILL.md must be owned by, as a regular file
+	// with a single hard link, so an agent running as another user cannot
+	// point one at a file only cc-connect may read. -1 reads every SKILL.md.
+	fileOwner int
 	// cached results; nil means not yet scanned
 	cache []*Skill
 }
 
 func NewSkillRegistry() *SkillRegistry {
-	return &SkillRegistry{}
+	return &SkillRegistry{fileOwner: -1}
 }
 
 // SetDirs configures which directories to scan for skills.
@@ -36,6 +42,15 @@ func (r *SkillRegistry) SetDirs(dirs []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.dirs = dirs
+	r.cache = nil
+}
+
+// SetFileOwner makes the registry read only a SKILL.md that readUnlinkedFile
+// accepts for uid. With -1 it reads every SKILL.md.
+func (r *SkillRegistry) SetFileOwner(uid int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fileOwner = uid
 	r.cache = nil
 }
 
@@ -78,7 +93,7 @@ func (r *SkillRegistry) ListAll() []*Skill {
 	seen := make(map[string]bool)
 
 	for _, dir := range r.dirs {
-		result = append(result, discoverSkillsInDir(dir, seen)...)
+		result = append(result, discoverSkillsInDir(dir, seen, r.fileOwner)...)
 	}
 
 	r.cache = result
@@ -95,7 +110,7 @@ func (r *SkillRegistry) ListAll() []*Skill {
 // Nested SKILL.md files inside a skill (e.g. example templates shipped
 // alongside the real one) are treated as skill assets and ignored, so they
 // cannot leak into platform command menus as phantom slash commands.
-func discoverSkillsInDir(scanRoot string, seen map[string]bool) []*Skill {
+func discoverSkillsInDir(scanRoot string, seen map[string]bool, fileOwner int) []*Skill {
 	entries, err := os.ReadDir(scanRoot)
 	if err != nil {
 		return nil
@@ -114,7 +129,7 @@ func discoverSkillsInDir(scanRoot string, seen map[string]bool) []*Skill {
 
 		skillDir := filepath.Join(scanRoot, skillName)
 		skillFile := filepath.Join(skillDir, "SKILL.md")
-		data, err := os.ReadFile(skillFile)
+		data, err := readAgentFile(skillFile, fileOwner)
 		if err != nil {
 			// No SKILL.md at the top of this subdir — and we deliberately
 			// do NOT recurse, matching the Claude Code CLI rule.
@@ -132,6 +147,27 @@ func discoverSkillsInDir(scanRoot string, seen map[string]bool) []*Skill {
 	}
 
 	return result
+}
+
+// warnedAgentFiles holds the paths readAgentFile has warned about.
+var warnedAgentFiles sync.Map
+
+// readAgentFile reads a file the agent can write. With an owner uid of 0 or
+// more it reads through readUnlinkedFile and logs a file it skips, as a
+// warning the first time for each path.
+func readAgentFile(path string, owner int) ([]byte, error) {
+	if owner < 0 {
+		return os.ReadFile(path)
+	}
+	data, err := readUnlinkedFile(path, owner)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if _, warned := warnedAgentFiles.LoadOrStore(path, struct{}{}); warned {
+			slog.Debug("skipped an agent file", "path", path, "err", err)
+		} else {
+			slog.Warn("skipped an agent file", "path", path, "err", err)
+		}
+	}
+	return data, err
 }
 
 // isDiscoverableSubdir reports whether entry should be considered as a

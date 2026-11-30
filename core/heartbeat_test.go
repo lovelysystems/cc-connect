@@ -10,7 +10,7 @@ import (
 func TestReadHeartbeatMD(t *testing.T) {
 	dir := t.TempDir()
 
-	if got := readHeartbeatMD(dir); got != "" {
+	if got := readHeartbeatMD(dir, -1); got != "" {
 		t.Errorf("expected empty, got %q", got)
 	}
 
@@ -18,11 +18,11 @@ func TestReadHeartbeatMD(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "HEARTBEAT.md"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := readHeartbeatMD(dir); got != content {
+	if got := readHeartbeatMD(dir, -1); got != content {
 		t.Errorf("expected %q, got %q", content, got)
 	}
 
-	if got := readHeartbeatMD(""); got != "" {
+	if got := readHeartbeatMD("", -1); got != "" {
 		t.Errorf("expected empty for empty workdir, got %q", got)
 	}
 }
@@ -33,7 +33,7 @@ func TestReadHeartbeatMD_LowerCase(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "heartbeat.md"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := readHeartbeatMD(dir); got != content {
+	if got := readHeartbeatMD(dir, -1); got != content {
 		t.Errorf("expected %q, got %q", content, got)
 	}
 }

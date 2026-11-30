@@ -839,3 +839,25 @@ func TestCronScheduler_UpdateJob_EnabledNonBoolPreservesSchedule(t *testing.T) {
 		t.Fatalf("stored job state should be unchanged on validation error, got %+v", stored)
 	}
 }
+
+func TestCronStoreUpdateRefusesReadOnlyFieldsInEverySpelling(t *testing.T) {
+	store, err := NewCronStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(&CronJob{ID: "job", Project: "p", CronExpr: "0 6 * * *", Prompt: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"id", "ID", "_id", "i_d", "last_error", "LastError"} {
+		if store.Update("job", field, "changed") {
+			t.Errorf("Update(%q) succeeded", field)
+		}
+	}
+	job := store.Get("job")
+	if job == nil {
+		t.Fatal("job no longer found by its ID")
+	}
+	if job.LastError != "" {
+		t.Errorf("LastError = %q, want empty", job.LastError)
+	}
+}
