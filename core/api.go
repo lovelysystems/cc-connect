@@ -614,12 +614,19 @@ func (s *APIServer) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller := requestCaller(r)
-	if project, ok := req.Value.(string); ok && req.Field == "project" && !caller.allows(project) {
+	// The store matches a field by its Go name, so "Project" or "_mode" reach it too.
+	field := toExportedFieldName(req.Field)
+	if project, ok := req.Value.(string); ok && field == "Project" && !caller.allows(project) {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
-	// The store matches a field by its Go name, so "Mode" or "_mode" reach it too.
-	if caller.scoped && toExportedFieldName(req.Field) == "Mode" {
+	if caller.scoped && field == "Mode" {
+		http.Error(w, apiForbidden, http.StatusForbidden)
+		return
+	}
+	// A job with a mode runs its turns in that mode, so a scoped caller may not
+	// change what it runs.
+	if job := s.cron.Store().Get(req.ID); caller.scoped && job != nil && job.Mode != "" {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}

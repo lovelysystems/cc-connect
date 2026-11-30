@@ -292,8 +292,10 @@ func TestAPIScopeJobOfAnotherProjectAnswersLikeAMissingID(t *testing.T) {
 
 func TestAPIScopeCronEditCannotMoveAJobToAnotherProject(t *testing.T) {
 	s := scopeTestServer(t, testUIDAgentA)
-	rec := postAPI(t, s, "/cron/edit", map[string]any{"id": "job-a", "field": "project", "value": "b"})
-	wantStatus(t, "agent_a moves job-a to b", rec, http.StatusForbidden, apiForbidden)
+	for _, field := range []string{"project", "Project", "_project"} {
+		rec := postAPI(t, s, "/cron/edit", map[string]any{"id": "job-a", "field": field, "value": "b"})
+		wantStatus(t, "agent_a moves job-a to b via "+field, rec, http.StatusForbidden, apiForbidden)
+	}
 	if got := s.cron.Store().Get("job-a").Project; got != "a" {
 		t.Fatalf("job-a is in %q, want a", got)
 	}
@@ -309,6 +311,43 @@ func TestAPIScopeCronEditCannotMoveAJobToAnotherProject(t *testing.T) {
 	}
 	if got := own.cron.Store().Get("job-a").Project; got != "b" {
 		t.Fatalf("job-a is in %q, want b", got)
+	}
+}
+
+func TestAPIScopeCronEditRefusesAJobThatCarriesAMode(t *testing.T) {
+	addModeJob := func(s *APIServer) {
+		t.Helper()
+		job := &CronJob{ID: "job-a-mode", Project: "a", SessionKey: scopeTestSessionKey("a"), CronExpr: "0 6 * * *", Prompt: "p", Mode: "bypassPermissions"}
+		if err := s.cron.Store().Add(job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(id string) map[string]any {
+		return map[string]any{"id": id, "field": "prompt", "value": "changed"}
+	}
+
+	s := scopeTestServer(t, testUIDAgentA)
+	addModeJob(s)
+	for _, field := range []string{"prompt", "exec", "description", "session_mode"} {
+		rec := postAPI(t, s, "/cron/edit", map[string]any{"id": "job-a-mode", "field": field, "value": "changed"})
+		wantStatus(t, "agent_a edits "+field+" of job-a-mode", rec, http.StatusForbidden, apiForbidden)
+	}
+	if got := *s.cron.Store().Get("job-a-mode"); got.Prompt != "p" || got.Exec != "" || got.Description != "" || got.SessionMode != "" {
+		t.Errorf("job-a-mode changed to %+v", got)
+	}
+	if rec := postAPI(t, s, "/cron/edit", edit("job-a")); rec.Code != http.StatusOK {
+		t.Errorf("agent_a edits job-a: %d %s", rec.Code, rec.Body.String())
+	}
+
+	for name, uid := range map[string]int{"root": 0, "cc-connect's own user": os.Geteuid()} {
+		own := scopeTestServer(t, uid)
+		addModeJob(own)
+		if rec := postAPI(t, own, "/cron/edit", edit("job-a-mode")); rec.Code != http.StatusOK {
+			t.Errorf("%s edits job-a-mode: %d %s", name, rec.Code, rec.Body.String())
+		}
+		if got := own.cron.Store().Get("job-a-mode").Prompt; got != "changed" {
+			t.Errorf("%s: job-a-mode prompt %q, want changed", name, got)
+		}
 	}
 }
 

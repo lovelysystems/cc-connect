@@ -378,7 +378,8 @@ uid from the socket's peer credentials:
   that project. `/send` with `work_dir` or `cwd` (`cc-connect send
   --cwd`) is refused. `cron add` and `timer add` with `mode`, and
   `cron edit` of `mode`, are refused, so its jobs run in the project's
-  permission mode. `/relay/send` works only `from` one of its projects
+  permission mode. `cron edit` of a job that carries a `mode` is refused
+  whatever the field. `/relay/send` works only `from` one of its projects
   that is bound in the chat. `/signoff/send` answers a session of another
   project as if it did not exist. `/sessions`, `/relay/bind` and
   `/relay/binding` are refused.
