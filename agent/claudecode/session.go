@@ -674,7 +674,7 @@ func (cs *claudeSession) logFailedTurn(raw map[string]any) {
 	if r := []rune(text); len(r) > 200 {
 		text = string(r[:200])
 	}
-	slog.Error("claude turn failed", "agent_session", cs.CurrentSessionID(), "subtype", subtype, "error", text)
+	slog.ErrorContext(cs.ctx, "claude turn failed", "agent_session", cs.CurrentSessionID(), "subtype", subtype, "error", text)
 }
 
 // rateLimitUtilization returns the used share of the window. Claude Code sends
