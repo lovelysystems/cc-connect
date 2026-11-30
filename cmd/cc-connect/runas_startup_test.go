@@ -128,6 +128,26 @@ func TestOpenAPISocket_RunAsProbesEachUserOnceAndSetsUIDs(t *testing.T) {
 	}
 }
 
+func TestOpenAPISocket_RunAsProbesTheSocketThroughDataDirAsConfigured(t *testing.T) {
+	dataDir := filepath.Join(socketTempDir(t), "data")
+	if err := os.Symlink(sharedSocketDataDir(t), dataDir); err != nil {
+		t.Fatal(err)
+	}
+	var probed string
+	probe := func(_ context.Context, _, sockPath string) (int, error) {
+		probed = sockPath
+		return 7101, nil
+	}
+	srv, err := openAPISocket(context.Background(), runAsConfig(dataDir, "agent_a"), true, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	if want := filepath.Join(dataDir, "run", "api.sock"); probed != want {
+		t.Fatalf("probe got %s, want %s", probed, want)
+	}
+}
+
 func TestOpenAPISocket_RunAsProbeFailureStops(t *testing.T) {
 	dataDir := sharedSocketDataDir(t)
 	probe := func(_ context.Context, user, _ string) (int, error) {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
@@ -191,11 +192,13 @@ func openAPISocket(ctx context.Context, cfg *config.Config, peerCredentials bool
 	if err != nil {
 		return nil, fmt.Errorf("open the API socket for run_as_user: %w", err)
 	}
+	// The agent reaches the socket through data_dir as configured.
+	sockPath := filepath.Join(cfg.DataDir, "run", "api.sock")
 	ids := make(map[string]int, len(users))
 	var errs []error
 	for _, user := range users {
 		probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		uid, err := probe(probeCtx, user, srv.SocketPath())
+		uid, err := probe(probeCtx, user, sockPath)
 		cancel()
 		if err != nil {
 			errs = append(errs, err)
