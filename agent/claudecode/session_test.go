@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1187,5 +1188,154 @@ func TestAskUserQuestionResultCarriesToolName(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timeout waiting for EventToolResult")
+	}
+}
+
+// captureLogs routes the default slog logger, at debug level and in JSON,
+// into a buffer for the rest of the test.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+// logRecords returns the captured records whose message is msg.
+func logRecords(t *testing.T, buf *bytes.Buffer, msg string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line is not JSON: %q", line)
+		}
+		if rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func newLogTestSession(t *testing.T) *claudeSession {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	cs := &claudeSession{events: make(chan core.Event, 8), ctx: ctx}
+	cs.sessionID.Store("s1")
+	cs.alive.Store(true)
+	return cs
+}
+
+func TestRateLimitEventLogsUsageLimit(t *testing.T) {
+	allowedNested := `{"type":"rate_limit_event","session_id":"s1","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","resetsAt":1796040000,"overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"seven_day":{"resetsAt":1796040000,"utilization":0.33}}}}`
+	warning := `{"type":"rate_limit_event","session_id":"s1","rate_limit_info":{"status":"allowed_warning","rateLimitType":"seven_day","resetsAt":1796040000,"utilization":0.9,"surpassedThreshold":0.75,"overageStatus":"rejected","unifiedWindows":{"seven_day":{"resetsAt":1796040000,"utilization":0.9}}}}`
+	topWins := `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"seven_day","utilization":0.91,"unifiedWindows":{"seven_day":{"utilization":0.9}}}}`
+	rejected := `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","utilization":1,"overageStatus":"rejected"}}`
+	unknown := `{"type":"rate_limit_event","rate_limit_info":{"status":"paused","rateLimitType":"seven_day","utilization":0.5}}`
+	noUtilization := `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour"}}`
+	noInfo := `{"type":"rate_limit_event","session_id":"s1"}`
+
+	cases := []struct {
+		name        string
+		line        string
+		level       string
+		status      any
+		utilization any
+	}{
+		{"allowed uses nested utilization", allowedNested, "INFO", "allowed", 0.33},
+		{"warning uses top-level utilization", warning, "WARN", "allowed_warning", 0.9},
+		{"top-level wins over nested", topWins, "WARN", "allowed_warning", 0.91},
+		{"rejected", rejected, "ERROR", "rejected", float64(1)},
+		{"unknown status", unknown, "WARN", "paused", 0.5},
+		{"no utilization anywhere", noUtilization, "INFO", "allowed", nil},
+		{"no rate_limit_info", noInfo, "WARN", nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureLogs(t)
+			newLogTestSession(t).handleReadLoopLine(tc.line)
+
+			recs := logRecords(t, buf, "claude usage limit")
+			if len(recs) != 1 {
+				t.Fatalf("got %d usage limit lines, want 1; logs:\n%s", len(recs), buf)
+			}
+			rec := recs[0]
+			if rec["level"] != tc.level {
+				t.Errorf("level = %v, want %s", rec["level"], tc.level)
+			}
+			if rec["status"] != tc.status {
+				t.Errorf("status = %v, want %v", rec["status"], tc.status)
+			}
+			if rec["utilization"] != tc.utilization {
+				t.Errorf("utilization = %v, want %v", rec["utilization"], tc.utilization)
+			}
+			if got := logRecords(t, buf, "claudeSession: unrecognized event type"); len(got) != 0 {
+				t.Errorf("rate limit event also logged as unrecognized: %v", got)
+			}
+		})
+	}
+}
+
+func TestRateLimitEventAttributes(t *testing.T) {
+	buf := captureLogs(t)
+	newLogTestSession(t).handleReadLoopLine(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":1796040000,"utilization":1,"overageStatus":"rejected"}}`)
+
+	recs := logRecords(t, buf, "claude usage limit")
+	if len(recs) != 1 {
+		t.Fatalf("got %d usage limit lines, want 1", len(recs))
+	}
+	rec := recs[0]
+	want := map[string]any{
+		"status":         "rejected",
+		"overage_status": "rejected",
+		"window":         "seven_day",
+		"agent_session":  "s1",
+	}
+	for k, v := range want {
+		if rec[k] != v {
+			t.Errorf("%s = %v, want %v", k, rec[k], v)
+		}
+	}
+	s, _ := rec["resets_at"].(string)
+	resetsAt, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil || !resetsAt.Equal(time.Unix(1796040000, 0)) {
+		t.Errorf("resets_at = %v, want %v", rec["resets_at"], time.Unix(1796040000, 0))
+	}
+}
+
+func TestRateLimitEventWithoutResetTime(t *testing.T) {
+	buf := captureLogs(t)
+	newLogTestSession(t).handleReadLoopLine(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day"}}`)
+
+	recs := logRecords(t, buf, "claude usage limit")
+	if len(recs) != 1 {
+		t.Fatalf("got %d usage limit lines, want 1", len(recs))
+	}
+	if _, ok := recs[0]["resets_at"]; ok {
+		t.Errorf("resets_at present without resetsAt in the event: %v", recs[0])
+	}
+}
+
+func TestRateLimitEventRepeatsAreAllLogged(t *testing.T) {
+	buf := captureLogs(t)
+	cs := newLogTestSession(t)
+	line := `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"seven_day","utilization":0.89}}`
+	for range 4 {
+		cs.handleReadLoopLine(line)
+	}
+
+	recs := logRecords(t, buf, "claude usage limit")
+	if len(recs) != 4 {
+		t.Fatalf("got %d usage limit lines, want 4", len(recs))
+	}
+	for _, rec := range recs {
+		if rec["level"] != "WARN" {
+			t.Errorf("level = %v, want WARN", rec["level"])
+		}
 	}
 }

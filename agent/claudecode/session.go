@@ -590,6 +590,8 @@ func (cs *claudeSession) handleReadLoopLine(line string) {
 		cs.handleResult(raw)
 	case "control_request":
 		cs.handleControlRequest(raw)
+	case "rate_limit_event":
+		cs.handleRateLimit(raw)
 	case "control_cancel_request":
 		requestID, _ := raw["request_id"].(string)
 		slog.Debug("claudeSession: permission cancelled", "request_id", requestID)
@@ -619,6 +621,55 @@ func resultSubtype(raw map[string]any) string {
 		return s
 	}
 	return ""
+}
+
+// handleRateLimit logs Claude Code's report on the account's usage window as
+// one "claude usage limit" line. Alerts match on the message and attribute
+// names, and the level follows the status so a nearly used-up or used-up
+// account stands out. Fields missing from the report are left out of the line.
+func (cs *claudeSession) handleRateLimit(raw map[string]any) {
+	info, _ := raw["rate_limit_info"].(map[string]any)
+	status, _ := info["status"].(string)
+	window, _ := info["rateLimitType"].(string)
+
+	attrs := []any{"agent_session", cs.CurrentSessionID()}
+	if status != "" {
+		attrs = append(attrs, "status", status)
+	}
+	if window != "" {
+		attrs = append(attrs, "window", window)
+	}
+	if u, ok := rateLimitUtilization(info, window); ok {
+		attrs = append(attrs, "utilization", u)
+	}
+	if secs, ok := info["resetsAt"].(float64); ok {
+		attrs = append(attrs, "resets_at", time.Unix(int64(secs), 0))
+	}
+	if overage, ok := info["overageStatus"].(string); ok {
+		attrs = append(attrs, "overage_status", overage)
+	}
+
+	level := slog.LevelWarn
+	switch status {
+	case "allowed":
+		level = slog.LevelInfo
+	case "rejected":
+		level = slog.LevelError
+	}
+	slog.Log(cs.ctx, level, "claude usage limit", attrs...)
+}
+
+// rateLimitUtilization returns the used share of the window. Claude Code sends
+// it at the top level only from the warning threshold on; below that it is
+// only in the per-window breakdown.
+func rateLimitUtilization(info map[string]any, window string) (float64, bool) {
+	if u, ok := info["utilization"].(float64); ok {
+		return u, true
+	}
+	windows, _ := info["unifiedWindows"].(map[string]any)
+	w, _ := windows[window].(map[string]any)
+	u, ok := w["utilization"].(float64)
+	return u, ok
 }
 
 func (cs *claudeSession) handleSystem(raw map[string]any) {
