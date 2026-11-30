@@ -320,11 +320,25 @@ func TestSignoffAPIWithdrawOfAnUnknownCardIsNotFound(t *testing.T) {
 	}
 }
 
+func TestSignoffAPIRefusesARequestIDWithACardWaiting(t *testing.T) {
+	api, pa := postedSignoffAPI(t, testUIDAgentA)
+	body := signoffAPIBody(t, func(b map[string]any) { b["nonce"] = "nonce-r1-again" })
+	rec := serveAPI(api, http.MethodPost, "/signoff/send", bytes.NewReader(body))
+	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != "request_id has a card waiting" {
+		t.Fatalf("status %d, body %s; want 409", rec.Code, rec.Body.String())
+	}
+	withdraw := serveAPI(api, http.MethodPost, "/signoff/withdraw", signoffWithdrawBody(signoffTestKey, "r1"))
+	if withdraw.Code != http.StatusOK {
+		t.Fatalf("withdraw: status %d, body %s", withdraw.Code, withdraw.Body.String())
+	}
+	pa.waitFor(t, "redraw:r1:replaced:")
+}
+
 func TestSignoffAPIWithdrawAnswersASessionOfAnotherProjectLikeAMissingOne(t *testing.T) {
 	api, _, pb := scopedSignoffAPI(t, testUIDAgentA, 200, "b")
 	b := api.engines["b"]
 	target, ok := b.signoffTarget(signoffTestKey)
-	if !ok || !b.acceptSignoff(target, signoffTestRequest(signoffTestKey, "r1")) {
+	if !ok || b.acceptSignoff(target, signoffTestRequest(signoffTestKey, "r1")) != nil {
 		t.Fatal("could not post a card in project b")
 	}
 	pb.waitFor(t, "card:r1")

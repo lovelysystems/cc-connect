@@ -174,6 +174,11 @@ type signoffCard struct {
 	resolved atomic.Bool
 }
 
+var (
+	errSignoffUsed    = errors.New("request_id and nonce were already used")
+	errSignoffWaiting = errors.New("request_id has a card waiting")
+)
+
 // signoffTarget is what the route needs to know about a session that is to
 // get a card.
 type signoffTarget struct {
@@ -215,9 +220,10 @@ func (e *Engine) signoffTarget(sessionKey string) (t signoffTarget, ok bool) {
 // acceptSignoff takes a validated card for the session t was looked up for.
 // The card is posted under the final reply of the turn holding the session,
 // or when that turn lets go of the session, or at once when no turn holds it.
-// It returns false, and takes nothing, when the request's request_id and nonce
-// were already accepted.
-func (e *Engine) acceptSignoff(t signoffTarget, req SignoffRequest) bool {
+// It returns an error, and takes nothing, when the request's request_id and
+// nonce were already accepted, or when a card of the same session and
+// request_id waits to be posted or clicked.
+func (e *Engine) acceptSignoff(t signoffTarget, req SignoffRequest) error {
 	c := &signoffCard{
 		req:        req,
 		card:       buildSignoffCard(&req),
@@ -235,7 +241,12 @@ func (e *Engine) acceptSignoff(t signoffTarget, req SignoffRequest) bool {
 	if e.signoff.accepted[key] {
 		e.signoff.mu.Unlock()
 		slog.Warn("signoff: request_id and nonce were already used", "session", req.SessionKey, "request_id", req.RequestID)
-		return false
+		return errSignoffUsed
+	}
+	if e.signoffWaitingLocked(req.SessionKey, req.RequestID) {
+		e.signoff.mu.Unlock()
+		slog.Warn("signoff: request_id has a card waiting", "session", req.SessionKey, "request_id", req.RequestID)
+		return errSignoffWaiting
 	}
 	if e.signoff.accepted == nil {
 		e.signoff.accepted = make(map[string]bool)
@@ -255,7 +266,23 @@ func (e *Engine) acceptSignoff(t signoffTarget, req SignoffRequest) bool {
 		case <-e.ctx.Done():
 		}
 	}()
-	return true
+	return nil
+}
+
+func signoffCardOf(sessionKey, requestID string) func(*signoffCard) bool {
+	return func(c *signoffCard) bool { return c.sessionKey == sessionKey && c.req.RequestID == requestID }
+}
+
+// signoffWaitingLocked reports whether a card of sessionKey and requestID is
+// pending, being posted or open. The caller holds e.signoff.mu.
+func (e *Engine) signoffWaitingLocked(sessionKey, requestID string) bool {
+	match := signoffCardOf(sessionKey, requestID)
+	for _, cards := range e.signoff.pending {
+		if slices.ContainsFunc(cards, match) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(e.signoff.posting, match) || slices.ContainsFunc(e.signoff.open, match)
 }
 
 // postSignoffCards posts the cards waiting for session, in the order they
@@ -326,9 +353,11 @@ func (e *Engine) postSignoffCard(c *signoffCard) {
 
 // withdrawSignoff takes back the card requestID of sessionKey while it waits
 // for a click. A card whose post has not started is never posted; a posted one
-// is drawn as replaced. It returns false when no such card waits.
-func (e *Engine) withdrawSignoff(sessionKey, requestID string) bool {
-	match := func(c *signoffCard) bool { return c.sessionKey == sessionKey && c.req.RequestID == requestID }
+// is drawn as replaced. A card being posted is waited for; when ctx or the
+// engine ends first, the card is left as it is. It returns false when no card
+// was taken back.
+func (e *Engine) withdrawSignoff(ctx context.Context, sessionKey, requestID string) bool {
+	match := signoffCardOf(sessionKey, requestID)
 	e.signoff.mu.Lock()
 	for session, cards := range e.signoff.pending {
 		i := slices.IndexFunc(cards, match)
@@ -353,7 +382,13 @@ func (e *Engine) withdrawSignoff(sessionKey, requestID string) bool {
 			return true
 		}
 		e.signoff.mu.Unlock()
-		<-c.posted
+		select {
+		case <-c.posted:
+		case <-ctx.Done():
+			return false
+		case <-e.ctx.Done():
+			return false
+		}
 		e.signoff.mu.Lock()
 	}
 	i := slices.IndexFunc(e.signoff.open, match)

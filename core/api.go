@@ -852,7 +852,7 @@ func (s *APIServer) handleTimerDel(w http.ResponseWriter, r *http.Request) {
 
 // ── Signoff API ──────────────────────────────────────────────
 
-// signoffBodyLimit caps the /signoff/send request body.
+// signoffBodyLimit caps the request body of the signoff routes.
 const signoffBodyLimit = 1 << 20
 
 // handleSignoffSend accepts a signoff card for the thread of session_key. It
@@ -887,8 +887,8 @@ func (s *APIServer) handleSignoffSend(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("platform %q cannot show signoff cards", target.platform.Name()), http.StatusUnprocessableEntity)
 		return
 	}
-	if !engine.acceptSignoff(target, req) {
-		http.Error(w, "request_id and nonce were already used", http.StatusConflict)
+	if err := engine.acceptSignoff(target, req); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	apiJSON(w, http.StatusOK, map[string]string{"status": "posted"})
@@ -919,7 +919,7 @@ func (s *APIServer) handleSignoffWithdraw(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if !engine.withdrawSignoff(req.SessionKey, req.RequestID) {
+	if !engine.withdrawSignoff(r.Context(), req.SessionKey, req.RequestID) {
 		http.Error(w, "no open signoff card for request_id", http.StatusNotFound)
 		return
 	}

@@ -274,7 +274,8 @@ on it does nothing.
 still waiting for its turn's final reply is never posted; a posted one is drawn
 as replaced. The agent gets no report. The answer is 200 when the card was
 withdrawn, 404 when no such card waits, and 403 for a caller outside the
-session's agent.
+session's agent. While a card waits to be posted or clicked, `/signoff/send`
+refuses another card with its `request_id` in the same session with 409.
 
 **What the agent hears.** After a click the agent gets a turn in the card's
 session with this text:

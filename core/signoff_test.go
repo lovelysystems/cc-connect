@@ -435,7 +435,7 @@ func (h *signoffHarness) request(t *testing.T, id string) {
 	if !ok {
 		t.Fatal("no live session to request a card for")
 	}
-	if !h.e.acceptSignoff(target, signoffTestRequest(signoffTestKey, id)) {
+	if err := h.e.acceptSignoff(target, signoffTestRequest(signoffTestKey, id)); err != nil {
 		t.Fatalf("card %s refused", id)
 	}
 }
@@ -580,7 +580,9 @@ func TestSignoffNewerCardInAnotherThreadLeavesThisOneOpen(t *testing.T) {
 	if !ok {
 		t.Fatal("no live session in the other thread")
 	}
-	h.e.acceptSignoff(target, signoffTestRequest(other, "r2"))
+	if err := h.e.acceptSignoff(target, signoffTestRequest(other, "r2")); err != nil {
+		t.Fatalf("card r2 refused: %v", err)
+	}
 	h.p.waitFor(t, "card:r2")
 	time.Sleep(50 * time.Millisecond)
 	if h.p.has("redraw:r1:replaced:") {
@@ -889,7 +891,7 @@ func TestSignoffWithdrawDrawsAnOpenCardAsReplaced(t *testing.T) {
 	h.request(t, "r1")
 	card := h.p.handle(t, "r1")
 
-	if !h.e.withdrawSignoff(signoffTestKey, "r1") {
+	if !h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") {
 		t.Fatal("open card was not withdrawn")
 	}
 	h.p.waitFor(t, "redraw:r1:replaced:")
@@ -912,7 +914,7 @@ func TestSignoffWithdrawDropsACardBeforeItIsPosted(t *testing.T) {
 		t.Fatal("could not hold the session")
 	}
 	h.request(t, "r1")
-	if !h.e.withdrawSignoff(signoffTestKey, "r1") {
+	if !h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") {
 		t.Fatal("pending card was not withdrawn")
 	}
 	session.Unlock()
@@ -932,7 +934,7 @@ func TestSignoffWithdrawLeavesTheOtherPendingCardsToBePosted(t *testing.T) {
 	}
 	h.request(t, "r1")
 	h.request(t, "r2")
-	if !h.e.withdrawSignoff(signoffTestKey, "r1") {
+	if !h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") {
 		t.Fatal("pending card was not withdrawn")
 	}
 	session.Unlock()
@@ -984,7 +986,7 @@ func TestSignoffWithdrawDropsACardQueuedBehindAPost(t *testing.T) {
 	session.Unlock()
 	h.waitPosting(t, 2)
 
-	if !h.e.withdrawSignoff(signoffTestKey, "r2") {
+	if !h.e.withdrawSignoff(t.Context(), signoffTestKey, "r2") {
 		t.Fatal("queued card was not withdrawn")
 	}
 	close(hold)
@@ -1008,7 +1010,7 @@ func TestSignoffWithdrawOfACardWhosePostFailsFindsNothing(t *testing.T) {
 	h.waitPosting(t, 1)
 
 	withdrawn := make(chan bool, 1)
-	go func() { withdrawn <- h.e.withdrawSignoff(signoffTestKey, "r1") }()
+	go func() { withdrawn <- h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") }()
 	close(hold)
 	if <-withdrawn {
 		t.Fatal("a card whose post failed was withdrawn")
@@ -1026,7 +1028,7 @@ func TestSignoffWithdrawWaitsForACardBeingPosted(t *testing.T) {
 	h.waitPosting(t, 1)
 
 	withdrawn := make(chan bool, 1)
-	go func() { withdrawn <- h.e.withdrawSignoff(signoffTestKey, "r1") }()
+	go func() { withdrawn <- h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") }()
 	select {
 	case <-withdrawn:
 		t.Fatal("withdraw answered before the post did")
@@ -1052,7 +1054,7 @@ func TestSignoffWithdrawOfAClickedCardFindsNothing(t *testing.T) {
 	h.p.handle(t, "r1").cancel("Jane Editor")
 	h.p.waitFor(t, "redraw:r1:cancelled:Jane Editor")
 
-	if h.e.withdrawSignoff(signoffTestKey, "r1") {
+	if h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") {
 		t.Fatal("a clicked card was withdrawn")
 	}
 	if got := h.agent.nextPrompt(t); got != "Signoff r1: cancelled" {
@@ -1074,7 +1076,7 @@ func TestSignoffWithdrawOfAReplacedCardFindsNothing(t *testing.T) {
 	h.p.waitFor(t, "redraw:r1:replaced:")
 	h.agent.noPrompt(t, 50*time.Millisecond)
 
-	if h.e.withdrawSignoff(signoffTestKey, "r1") {
+	if h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") {
 		t.Fatal("a replaced card was withdrawn")
 	}
 	if n := h.openCards(); n != 1 {
@@ -1088,15 +1090,93 @@ func TestSignoffWithdrawOfAnUnknownCardFindsNothing(t *testing.T) {
 	h.request(t, "r1")
 	h.p.waitFor(t, "card:r1")
 
-	if h.e.withdrawSignoff(signoffTestKey, "r9") {
+	if h.e.withdrawSignoff(t.Context(), signoffTestKey, "r9") {
 		t.Fatal("an unknown request_id was withdrawn")
 	}
-	if h.e.withdrawSignoff("test:thread-2", "r1") {
+	if h.e.withdrawSignoff(t.Context(), "test:thread-2", "r1") {
 		t.Fatal("a card of another session was withdrawn")
 	}
 	if h.p.has("redraw:r1:replaced:") || h.openCards() != 1 {
 		t.Fatalf("card r1 changed; log %q", h.p.entries())
 	}
+}
+
+func TestSignoffRequestIDWithACardWaitingIsRefused(t *testing.T) {
+	for name, pending := range map[string]bool{"open": false, "pending": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newSignoffHarness(t)
+			h.turn(t, "m0", "hello", "hi")
+			session := h.session()
+			if pending && !session.TryLock() {
+				t.Fatal("could not hold the session")
+			}
+			h.request(t, "r1")
+			if !pending {
+				h.p.waitFor(t, "card:r1")
+			}
+			target, ok := h.e.signoffTarget(signoffTestKey)
+			if !ok {
+				t.Fatal("no live session to request a card for")
+			}
+			again := signoffTestRequest(signoffTestKey, "r1")
+			again.Nonce = "nonce-r1-again"
+			if err := h.e.acceptSignoff(target, again); !errors.Is(err, errSignoffWaiting) {
+				t.Fatalf("second card for r1: err = %v, want %v", err, errSignoffWaiting)
+			}
+
+			if !h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") {
+				t.Fatal("first card was not withdrawn")
+			}
+			if pending {
+				session.Unlock()
+				time.Sleep(100 * time.Millisecond)
+				if h.p.has("card:r1") {
+					t.Fatalf("withdrawn card was posted; log %q", h.p.entries())
+				}
+			} else {
+				h.p.waitFor(t, "redraw:r1:replaced:")
+			}
+			if n := h.openCards(); n != 0 {
+				t.Fatalf("open cards = %d, want 0", n)
+			}
+			// The refused request took nothing, so it is accepted once no card waits.
+			if err := h.e.acceptSignoff(target, again); err != nil {
+				t.Fatalf("second card for r1 after the withdraw: %v", err)
+			}
+		})
+	}
+}
+
+func TestSignoffWithdrawWhoseCallerGivesUpLeavesTheCardOpen(t *testing.T) {
+	h := newSignoffHarness(t)
+	h.turn(t, "m0", "hello", "hi")
+	hold := h.holdPosts()
+	h.request(t, "r1")
+	h.waitPosting(t, 1)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	withdrawn := make(chan bool, 1)
+	go func() { withdrawn <- h.e.withdrawSignoff(ctx, signoffTestKey, "r1") }()
+	cancel()
+	select {
+	case got := <-withdrawn:
+		if got {
+			t.Fatal("a withdraw whose caller gave up took the card")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("withdraw kept waiting for the post after its caller gave up")
+	}
+
+	close(hold)
+	h.p.waitFor(t, "card:r1")
+	time.Sleep(50 * time.Millisecond)
+	if h.p.has("redraw:r1:replaced:") || h.openCards() != 1 {
+		t.Fatalf("card r1 is not open; log %q", h.p.entries())
+	}
+	if !h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1") {
+		t.Fatal("open card was not withdrawn")
+	}
+	h.p.waitFor(t, "redraw:r1:replaced:")
 }
 
 func TestSignoffWithdrawAndAClickRacingOnlyOneWins(t *testing.T) {
@@ -1120,7 +1200,7 @@ func TestSignoffWithdrawAndAClickRacingOnlyOneWins(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			withdrawn = h.e.withdrawSignoff(signoffTestKey, "r1")
+			withdrawn = h.e.withdrawSignoff(t.Context(), signoffTestKey, "r1")
 		}()
 		close(start)
 		wg.Wait()
