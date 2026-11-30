@@ -157,6 +157,39 @@ func TestAPIScopeCronAndTimerAddActOnlyForTheCallersProjects(t *testing.T) {
 	}
 }
 
+func TestAPIScopeRefusesAModeFromAScopedCaller(t *testing.T) {
+	cronAdd := CronAddRequest{Project: "a", SessionKey: scopeTestSessionKey("a"), CronExpr: "0 6 * * *", Prompt: "p", Mode: "bypassPermissions"}
+	timerAdd := TimerAddRequest{Project: "a", SessionKey: scopeTestSessionKey("a"), Delay: "2h", Prompt: "p", Mode: "bypassPermissions"}
+	cronEdit := map[string]any{"id": "job-a", "field": "mode", "value": "bypassPermissions"}
+
+	s := scopeTestServer(t, testUIDAgentA)
+	cronBefore, timerBefore := len(s.cron.Store().List()), len(s.timer.Store().List())
+	wantStatus(t, "agent_a cron add with mode", postAPI(t, s, "/cron/add", cronAdd), http.StatusForbidden, apiForbidden)
+	wantStatus(t, "agent_a timer add with mode", postAPI(t, s, "/timer/add", timerAdd), http.StatusForbidden, apiForbidden)
+	wantStatus(t, "agent_a cron edit of mode", postAPI(t, s, "/cron/edit", cronEdit), http.StatusForbidden, apiForbidden)
+	if got := len(s.cron.Store().List()); got != cronBefore {
+		t.Errorf("cron jobs: %d, want %d", got, cronBefore)
+	}
+	if got := len(s.timer.Store().List()); got != timerBefore {
+		t.Errorf("timer jobs: %d, want %d", got, timerBefore)
+	}
+	if got := s.cron.Store().Get("job-a").Mode; got != "" {
+		t.Errorf("job-a mode changed to %q", got)
+	}
+
+	for name, uid := range map[string]int{"root": 0, "cc-connect's own user": os.Geteuid()} {
+		own := scopeTestServer(t, uid)
+		for path, body := range map[string]any{"/cron/add": cronAdd, "/timer/add": timerAdd, "/cron/edit": cronEdit} {
+			if rec := postAPI(t, own, path, body); rec.Code != http.StatusOK {
+				t.Errorf("%s %s with mode: %d %s", name, path, rec.Code, rec.Body.String())
+			}
+		}
+		if got := own.cron.Store().Get("job-a").Mode; got != "bypassPermissions" {
+			t.Errorf("%s: job-a mode %q, want bypassPermissions", name, got)
+		}
+	}
+}
+
 func TestAPIScopeCronAndTimerListShowOnlyTheCallersJobs(t *testing.T) {
 	cronProject := func(j CronJob) string { return j.Project }
 	timerProject := func(j TimerJob) string { return j.Project }

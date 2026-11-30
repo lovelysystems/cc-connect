@@ -387,8 +387,14 @@ func (s *APIServer) handleCronAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve project: use provided, or pick single engine
-	project, allowed := callerProject(w, requestCaller(r), req.Project)
+	caller := requestCaller(r)
+	project, allowed := callerProject(w, caller, req.Project)
 	if !allowed {
+		return
+	}
+	// The job's permission mode stays the project's own.
+	if caller.scoped && req.Mode != "" {
+		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
 	if project == "" {
@@ -607,7 +613,12 @@ func (s *APIServer) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("job %q not found", req.ID), http.StatusBadRequest)
 		return
 	}
-	if project, ok := req.Value.(string); ok && req.Field == "project" && !requestCaller(r).allows(project) {
+	caller := requestCaller(r)
+	if project, ok := req.Value.(string); ok && req.Field == "project" && !caller.allows(project) {
+		http.Error(w, apiForbidden, http.StatusForbidden)
+		return
+	}
+	if caller.scoped && req.Field == "mode" {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
@@ -673,8 +684,14 @@ func (s *APIServer) handleTimerAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	project, allowed := callerProject(w, requestCaller(r), req.Project)
+	caller := requestCaller(r)
+	project, allowed := callerProject(w, caller, req.Project)
 	if !allowed {
+		return
+	}
+	// The job's permission mode stays the project's own.
+	if caller.scoped && req.Mode != "" {
+		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
 	if project == "" {
