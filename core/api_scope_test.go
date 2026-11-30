@@ -166,7 +166,10 @@ func TestAPIScopeRefusesAModeFromAScopedCaller(t *testing.T) {
 	cronBefore, timerBefore := len(s.cron.Store().List()), len(s.timer.Store().List())
 	wantStatus(t, "agent_a cron add with mode", postAPI(t, s, "/cron/add", cronAdd), http.StatusForbidden, apiForbidden)
 	wantStatus(t, "agent_a timer add with mode", postAPI(t, s, "/timer/add", timerAdd), http.StatusForbidden, apiForbidden)
-	wantStatus(t, "agent_a cron edit of mode", postAPI(t, s, "/cron/edit", cronEdit), http.StatusForbidden, apiForbidden)
+	for _, field := range []string{"mode", "Mode", "_mode", "mode_"} {
+		edit := map[string]any{"id": "job-a", "field": field, "value": "bypassPermissions"}
+		wantStatus(t, "agent_a cron edit of "+field, postAPI(t, s, "/cron/edit", edit), http.StatusForbidden, apiForbidden)
+	}
 	if got := len(s.cron.Store().List()); got != cronBefore {
 		t.Errorf("cron jobs: %d, want %d", got, cronBefore)
 	}

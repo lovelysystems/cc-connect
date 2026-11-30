@@ -618,7 +618,8 @@ func (s *APIServer) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
-	if caller.scoped && req.Field == "mode" {
+	// The store matches a field by its Go name, so "Mode" or "_mode" reach it too.
+	if caller.scoped && toExportedFieldName(req.Field) == "Mode" {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
