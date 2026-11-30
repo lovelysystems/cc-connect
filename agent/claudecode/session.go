@@ -659,6 +659,27 @@ func (cs *claudeSession) handleRateLimit(raw map[string]any) {
 	slog.Log(cs.ctx, level, "claude usage limit", attrs...)
 }
 
+// logFailedTurn logs "claude turn failed" when Claude Code reports that the
+// turn ended in an error. Alerts match on the flags, never on the error text,
+// whose wording changes between Claude Code versions.
+func (cs *claudeSession) logFailedTurn(raw map[string]any) {
+	isError, _ := raw["is_error"].(bool)
+	subtype := resultSubtype(raw)
+	if !isError && !strings.HasPrefix(subtype, "error_") {
+		return
+	}
+	text, _ := raw["result"].(string)
+	if text == "" {
+		if errs, ok := raw["errors"].([]any); ok && len(errs) > 0 {
+			text, _ = errs[0].(string)
+		}
+	}
+	if r := []rune(text); len(r) > 200 {
+		text = string(r[:200])
+	}
+	slog.Error("claude turn failed", "agent_session", cs.CurrentSessionID(), "subtype", subtype, "error", text)
+}
+
 // rateLimitUtilization returns the used share of the window. Claude Code sends
 // it at the top level only from the warning threshold on; below that it is
 // only in the per-window breakdown.
@@ -905,6 +926,8 @@ func (cs *claudeSession) handleResult(raw map[string]any) {
 	isCompaction := isCompactionResult(raw)
 	if isCompaction {
 		slog.Info("claudeSession: mid-turn compaction event; continuing turn", "subtype", resultSubtype(raw))
+	} else {
+		cs.logFailedTurn(raw)
 	}
 
 	// Aggregated usage across all sub-calls in this turn — used for billing-

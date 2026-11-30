@@ -1339,3 +1339,98 @@ func TestRateLimitEventRepeatsAreAllLogged(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleResultLogsFailedTurn(t *testing.T) {
+	long := strings.Repeat("x", 500)
+	cases := []struct {
+		name      string
+		raw       map[string]any
+		wantError string
+	}{
+		{
+			name:      "is_error with result text",
+			raw:       map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": long},
+			wantError: long[:200],
+		},
+		{
+			name:      "error subtype without result uses errors",
+			raw:       map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "errors": []any{"boom", "later"}},
+			wantError: "boom",
+		},
+		{
+			name:      "error subtype without is_error",
+			raw:       map[string]any{"type": "result", "subtype": "error_max_turns", "is_error": false},
+			wantError: "",
+		},
+		{
+			name:      "multi-byte text is cut on whole characters",
+			raw:       map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": strings.Repeat("ü", 300)},
+			wantError: strings.Repeat("ü", 200),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureLogs(t)
+			cs := newLogTestSession(t)
+			cs.handleResult(tc.raw)
+
+			recs := logRecords(t, buf, "claude turn failed")
+			if len(recs) != 1 {
+				t.Fatalf("got %d turn failed lines, want 1; logs:\n%s", len(recs), buf)
+			}
+			rec := recs[0]
+			if rec["level"] != "ERROR" {
+				t.Errorf("level = %v, want ERROR", rec["level"])
+			}
+			if rec["subtype"] != tc.raw["subtype"] {
+				t.Errorf("subtype = %v, want %v", rec["subtype"], tc.raw["subtype"])
+			}
+			if rec["agent_session"] != "s1" {
+				t.Errorf("agent_session = %v, want s1", rec["agent_session"])
+			}
+			if got, _ := rec["error"].(string); got != tc.wantError {
+				t.Errorf("error = %q, want %q", got, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestHandleResultFailedTurnKeepsReply(t *testing.T) {
+	captureLogs(t)
+	cs := newLogTestSession(t)
+	long := strings.Repeat("x", 500)
+	cs.handleResult(map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": long})
+
+	select {
+	case evt := <-cs.events:
+		if evt.Content != long {
+			t.Errorf("reply length = %d, want the full %d characters", len(evt.Content), len(long))
+		}
+		if !evt.Done {
+			t.Error("Done = false, want true")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for EventResult")
+	}
+}
+
+func TestHandleResultWithoutFailureLogsNothing(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  map[string]any
+	}{
+		{"success", map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "done"}},
+		{"compact", map[string]any{"type": "result", "subtype": "compact"}},
+		{"compaction", map[string]any{"type": "result", "subtype": "compaction"}},
+		{"compact with is_error", map[string]any{"type": "result", "subtype": "compact", "is_error": true, "result": "x"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureLogs(t)
+			newLogTestSession(t).handleResult(tc.raw)
+			if recs := logRecords(t, buf, "claude turn failed"); len(recs) != 0 {
+				t.Errorf("got turn failed lines, want none: %v", recs)
+			}
+		})
+	}
+}

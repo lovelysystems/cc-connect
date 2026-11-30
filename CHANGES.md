@@ -17,6 +17,12 @@ entry that graduated upstream at the re-base keeps its final marker there.
 
 ### Unreleased
 
+#### Feature
+
+- **claudecode**: every rate-limit event logs `claude usage limit` with status, window,
+  utilization, reset time and overage status; a turn Claude Code ends in an error logs
+  `claude turn failed` (upstream: pending)
+
 ### 2026-11-26 / v1.5.0-ls.6
 
 #### Feature
