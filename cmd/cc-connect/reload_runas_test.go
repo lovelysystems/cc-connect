@@ -19,7 +19,7 @@ func TestReloadConfigKeepsTheSocketScopeOfRunAsUser(t *testing.T) {
 
 	engine := core.NewEngine("a", &stubMainAgent{}, nil, "", core.LangEnglish)
 	t.Cleanup(func() { _ = engine.Stop() })
-	engine.SetRunAs("agent_a", nil)
+	engine.SetRunAs("agent_a", os.Getuid(), nil)
 
 	api, err := core.NewAPIServer(dir, false)
 	if err != nil {

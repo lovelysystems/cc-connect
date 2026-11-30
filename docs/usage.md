@@ -380,7 +380,8 @@ uid from the socket's peer credentials:
   `cron edit` of `mode`, are refused, so its jobs run in the project's
   permission mode. `cron add` and `timer add` with `work_dir`, and
   `cron edit` of `work_dir`, are refused too. `cron edit` of a job that
-  carries a `mode` is refused whatever the field. `/relay/send` works only `from` one of its projects
+  carries a `mode` is refused whatever the field, and so are `cron exec`
+  and `cron run` of such a job; the schedule still runs it. `/relay/send` works only `from` one of its projects
   that is bound in the chat. `/signoff/send` answers a session of another
   project as if it did not exist. `/sessions`, `/relay/bind` and
   `/relay/binding` are refused.
@@ -453,11 +454,13 @@ cc-connect reads some files in the agent's folders as its own user:
 skill files (`.claude/skills/<name>/SKILL.md`), command files
 (`.claude/commands/*.md`), `HEARTBEAT.md` and the project memory file
 that `/memory` shows. With `run_as_user` set, it reads such a file only
-when it is a regular file with a single hard link, owned by the owner of
-the folder holding it. A file that is a symlink, a hard link, or owned
-by someone else is skipped with a warning in the log. This also applies
-to cc-connect's own `~/.claude/skills` and `~/.claude/commands`. A
-symlinked skill or command folder still works.
+when it is a regular file with a single hard link, owned by the
+project's `run_as_user`. A file that is a symlink, a hard link, or owned
+by someone else is skipped with a warning in the log, once per file.
+This also applies to cc-connect's own `~/.claude/skills` and
+`~/.claude/commands`, so skills and commands there no longer load. A
+symlinked skill or command folder still works when the `run_as_user`
+owns its files.
 
 ### Setup
 

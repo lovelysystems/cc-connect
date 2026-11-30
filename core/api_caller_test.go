@@ -34,7 +34,7 @@ func scopeTestEngine(t *testing.T, name, user string) *Engine {
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine(name, &stubAgent{}, []Platform{p}, "", LangEnglish)
 	t.Cleanup(func() { _ = e.Stop() })
-	e.SetRunAs(user, nil)
+	e.SetRunAs(user, os.Getuid(), nil)
 	e.interactiveStates[scopeTestSessionKey(name)] = &interactiveState{platform: p, replyCtx: "chat-" + name}
 	return e
 }

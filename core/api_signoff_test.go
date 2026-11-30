@@ -209,9 +209,9 @@ func scopedSignoffAPI(t *testing.T, uid, callerPid int, live ...string) (api *AP
 	t.Helper()
 	pa, pb = &signoffTestPlatform{}, &signoffTestPlatform{}
 	a := signoffAPIEngine(t, &signoffTestAgent{runAs: "agent_a"}, pa, 100)
-	a.SetRunAs("agent_a", nil)
+	a.SetRunAs("agent_a", os.Getuid(), nil)
 	b := signoffAPIEngine(t, &signoffTestAgent{runAs: "agent_b"}, pb, 200)
-	b.SetRunAs("agent_b", nil)
+	b.SetRunAs("agent_b", os.Getuid(), nil)
 	api = &APIServer{
 		engines:       map[string]*Engine{"a": a, "b": b},
 		mux:           http.NewServeMux(),

@@ -21,7 +21,7 @@ func newRunAsEngine(t *testing.T, mode string, p Platform, agent Agent) (*Engine
 	e := NewEngine("proj", agent, []Platform{p}, "", LangEnglish)
 	e.SetShell("sh", "-c", "")
 	e.SetDataDir("/var/lib/cc-test")
-	e.SetRunAs("target", nil)
+	e.SetRunAs("target", os.Getuid(), nil)
 	return e, sudo
 }
 
@@ -63,7 +63,7 @@ func TestExecuteCronShell_RunsAsProjectUser(t *testing.T) {
 func TestExecuteCronShell_WithoutRunAsKeepsOwnUserAndEnv(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	e, sudo := newRunAsEngine(t, "exec", p, &stubAgent{})
-	e.SetRunAs("", nil)
+	e.SetRunAs("", -1, nil)
 	t.Setenv("CC_PROJECT", "from-own-env")
 
 	if err := e.executeCronShell(p, "ctx", &CronJob{Exec: envProbe, SessionKey: "test:c:u", WorkDir: t.TempDir()}); err != nil {
@@ -134,7 +134,7 @@ func TestRunShellWithProgress_RunAsUpdatesPreview(t *testing.T) {
 	e := NewEngine("proj", &stubAgent{}, []Platform{p}, "", LangEnglish)
 	installFakeSudo(t, "noisy")
 	e.SetShell("sh", "-c", "")
-	e.SetRunAs("target", nil)
+	e.SetRunAs("target", os.Getuid(), nil)
 
 	if err := e.runShellWithProgress(p, "ctx", "echo one; sleep 3; echo two", "", "", 10*time.Second, 4000); err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestWebhookExecuteShell_RunAsRunsAsProjectUser(t *testing.T) {
 func TestWebhookExecuteShell_WithoutRunAsRunsAsOwnUser(t *testing.T) {
 	p := &replyCtxPlatform{stubPlatformEngine{n: "test"}}
 	e, sudo := newRunAsEngine(t, "exec", p, &stubAgent{})
-	e.SetRunAs("", nil)
+	e.SetRunAs("", -1, nil)
 	t.Setenv("CC_PROJECT", "from-own-env")
 
 	NewWebhookServer(0, "", "").executeShell(e, WebhookRequest{SessionKey: "test:c:u", Exec: envProbe + "; echo err >&2", WorkDir: t.TempDir(), Silent: true}, "push")
@@ -197,7 +197,7 @@ func TestHookCommand_RunsAsProjectUser(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := newRunAsEngine(t, "noisy", &stubPlatformEngine{n: "test"}, &stubAgent{})
-			e.SetRunAs(tc.runAs, nil)
+			e.SetRunAs(tc.runAs, os.Getuid(), nil)
 			async := false
 			e.SetHooks(NewHookManager("proj", []HookConfig{{Event: "session.started", Type: "command", Command: probe, Async: &async}}, "sh", "-c", ""))
 			e.hooks.Emit(HookEvent{Event: HookEventSessionStarted, SessionKey: "test:c:u"})
@@ -300,7 +300,7 @@ func TestWorkspaceInit_RunAsClonesAsProjectUser(t *testing.T) {
 	sudo := installFakeSudoWithPath(t, "noisy", gitDir+":/usr/bin:/bin")
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine("proj", &stubAgent{}, []Platform{p}, "", LangEnglish)
-	e.SetRunAs("target", nil)
+	e.SetRunAs("target", os.Getuid(), nil)
 	baseDir := t.TempDir()
 	e.SetMultiWorkspace(baseDir, filepath.Join(t.TempDir(), "bindings.json"))
 
@@ -333,7 +333,7 @@ func TestWorkspaceInitFlow_RunAsSkipGitCreatesFolderAsProjectUser(t *testing.T) 
 	sudo := installFakeSudo(t, "exec")
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine("proj", &stubAgent{}, []Platform{p}, "", LangEnglish)
-	e.SetRunAs("target", nil)
+	e.SetRunAs("target", os.Getuid(), nil)
 	e.SetSkipGit(true)
 	baseDir := t.TempDir()
 	e.SetMultiWorkspace(baseDir, filepath.Join(t.TempDir(), "bindings.json"))
@@ -359,7 +359,7 @@ func TestWorkspaceInit_RunAsHangingCloneStops(t *testing.T) {
 	workspaceCloneTimeout = time.Second
 	t.Cleanup(func() { workspaceCloneTimeout = old })
 	e := NewEngine("proj", &stubAgent{}, []Platform{&stubPlatformEngine{n: "test"}}, "", LangEnglish)
-	e.SetRunAs("target", nil)
+	e.SetRunAs("target", os.Getuid(), nil)
 
 	start := time.Now()
 	err := e.createWorkspaceAsUser("https://example.com/r.git", filepath.Join(t.TempDir(), "r"), false, "")

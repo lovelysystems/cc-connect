@@ -388,6 +388,31 @@ func TestAPIScopeCronEditRefusesAJobThatCarriesAMode(t *testing.T) {
 	}
 }
 
+func TestAPIScopeCronExecAndRunRefuseAJobThatCarriesAMode(t *testing.T) {
+	addModeJob := func(s *APIServer) {
+		t.Helper()
+		job := &CronJob{ID: "job-a-mode", Project: "a", SessionKey: scopeTestSessionKey("a"), CronExpr: "0 6 * * *", Prompt: "p", Mode: "bypassPermissions"}
+		if err := s.cron.Store().Add(job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{"/cron/exec", "/cron/run"} {
+		s := scopeTestServer(t, testUIDAgentA)
+		addModeJob(s)
+		rec := postAPI(t, s, path, map[string]string{"id": "job-a-mode"})
+		wantStatus(t, "agent_a "+path+" job-a-mode", rec, http.StatusForbidden, apiForbidden)
+		if rec := postAPI(t, s, path, map[string]string{"id": "job-a"}); rec.Code == http.StatusForbidden {
+			t.Errorf("agent_a %s job-a: %d %s", path, rec.Code, rec.Body.String())
+		}
+
+		own := scopeTestServer(t, os.Geteuid())
+		addModeJob(own)
+		if rec := postAPI(t, own, path, map[string]string{"id": "job-a-mode"}); rec.Code == http.StatusForbidden {
+			t.Errorf("own user %s job-a-mode: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestAPIScopeRelaySendNeedsFromBoundInTheChat(t *testing.T) {
 	relayServer := func(t *testing.T, uid int) *APIServer {
 		s := scopeTestServer(t, uid)

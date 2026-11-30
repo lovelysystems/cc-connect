@@ -120,7 +120,7 @@ func TestOpenAPISocket_RunAsProbesEachUserOnceAndSetsUIDs(t *testing.T) {
 	for i, p := range cfg.Projects {
 		e := core.NewEngine(p.Name, &stubMainAgent{}, nil, "", core.LangEnglish)
 		t.Cleanup(func() { _ = e.Stop() })
-		e.SetRunAs(cfg.Projects[i].RunAsUser, nil)
+		e.SetRunAs(cfg.Projects[i].RunAsUser, srv.RunAsUserID(cfg.Projects[i].RunAsUser), nil)
 		srv.RegisterEngine(p.Name, e)
 	}
 	if _, projects := srv.CallerProjects(7102); strings.Join(projects, ",") != "b,c" {

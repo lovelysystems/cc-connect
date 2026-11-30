@@ -139,6 +139,13 @@ func (s *APIServer) SetRunAsUserIDs(ids map[string]int) {
 	s.runAsUserIDs = maps.Clone(ids)
 }
 
+// RunAsUserID returns the uid SetRunAsUserIDs set for a run_as_user name.
+func (s *APIServer) RunAsUserID(user string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.runAsUserIDs[user]
+}
+
 // CallerProjects reports whether uid may act for every project and, when it
 // may not, the projects whose run_as_user has that uid, sorted.
 func (s *APIServer) CallerProjects(uid int) (all bool, projects []string) {

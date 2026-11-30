@@ -532,12 +532,17 @@ func (s *APIServer) handleCronExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var err error
 	if s.cronJobHidden(r, req.ID) {
-		err = fmt.Errorf("%w: %q", ErrCronJobNotFound, req.ID)
-	} else {
-		err = s.cron.RunJobNow(req.ID)
+		http.Error(w, fmt.Sprintf("%v: %q", ErrCronJobNotFound, req.ID), http.StatusNotFound)
+		return
 	}
+	// A job with a mode runs its turns in that mode, so a scoped caller may not
+	// start it.
+	if job := s.cron.Store().Get(req.ID); requestCaller(r).scoped && job != nil && job.Mode != "" {
+		http.Error(w, apiForbidden, http.StatusForbidden)
+		return
+	}
+	err := s.cron.RunJobNow(req.ID)
 	if err != nil {
 		if errors.Is(err, ErrCronJobNotFound) {
 			http.Error(w, err.Error(), http.StatusNotFound)

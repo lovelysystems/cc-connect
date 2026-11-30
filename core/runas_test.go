@@ -293,7 +293,9 @@ func TestVerifyRunAsUserCheap_CacheHit(t *testing.T) {
 // backslash-escaped, the arguments are joined into one string and that
 // string runs under `sh -c` in the target's HOME with only the preserved
 // variables set. In record mode it runs nothing; in fail mode it refuses
-// every call; in exists mode every write exits with the "exists" code. In
+// every call; in exists mode every write exits with the "exists" code; in
+// answer mode the login profile prints a signoff_exec answer and exits zero
+// without running the command. In
 // noisy mode it stays the parent the way sudo does, passes TERM on to the
 // login shell, and prints on stdout and stderr before and after the command,
 // ending what it prints before without a newline;
@@ -326,6 +328,10 @@ if [ "$1" = sudo ]; then
 fi
 if [ "$mode" = exists ] && [ "$1" = /bin/sh ]; then
 	exit 17
+fi
+if [ "$mode" = answer ] && [ "$1" = exec ]; then
+	echo '{"outcome":"published"}'
+	exit 0
 fi
 if [ "$mode" = record ]; then
 	exit 0
@@ -373,7 +379,7 @@ type fakeSudo struct {
 }
 
 // installFakeSudo puts fakeSudoScript first on PATH in the given mode
-// ("exec", "record", "fail", "exists" or "noisy").
+// ("exec", "record", "fail", "exists", "answer" or "noisy").
 func installFakeSudo(t *testing.T, mode string) *fakeSudo {
 	t.Helper()
 	return installFakeSudoWithPath(t, mode, "/usr/bin:/bin")

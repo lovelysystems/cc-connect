@@ -463,6 +463,8 @@ type Engine struct {
 	// Commands cc-connect runs for the project run as that user, and the API
 	// socket scopes that user's requests to the projects it runs.
 	projectRunAs SpawnOptions
+	// runAsUID is the uid of projectRunAs's run_as_user.
+	runAsUID int
 
 	// Multi-workspace mode
 	multiWorkspace               bool
@@ -890,12 +892,22 @@ func (e *Engine) SetHooks(hm *HookManager) {
 	e.hooks = hm
 }
 
-// SetRunAs sets the project's run_as_user and run_as_env. Call it before
-// SetHooks, which hands them to the hook manager.
-func (e *Engine) SetRunAs(user string, env []string) {
+// SetRunAs sets the project's run_as_user, that user's uid and run_as_env.
+// Call it before SetHooks, which hands them to the hook manager.
+func (e *Engine) SetRunAs(user string, uid int, env []string) {
 	e.projectRunAs = SpawnOptions{RunAsUser: user, EnvAllowlist: append([]string(nil), env...)}
-	e.skills.SetSkipLinked(user != "")
-	e.commands.SetSkipLinked(user != "")
+	e.runAsUID = uid
+	e.skills.SetFileOwner(e.agentFileOwner())
+	e.commands.SetFileOwner(e.agentFileOwner())
+}
+
+// agentFileOwner returns the uid readAgentFile needs for the project's agent
+// files: the run_as_user's uid, or -1 without run_as_user.
+func (e *Engine) agentFileOwner() int {
+	if !e.projectRunAs.IsolationMode() {
+		return -1
+	}
+	return e.runAsUID
 }
 
 // commandSpawnOptions returns a copy of the spawn options project commands
@@ -14082,7 +14094,11 @@ func (e *Engine) showMemoryFile(p Platform, msg *Message, filePath string, isGlo
 		return
 	}
 
-	data, err := readAgentFile(filePath, !isGlobal && e.projectRunAs.IsolationMode())
+	owner := -1
+	if !isGlobal {
+		owner = e.agentFileOwner()
+	}
+	data, err := readAgentFile(filePath, owner)
 	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
 		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgMemoryEmpty), filePath))
 		return

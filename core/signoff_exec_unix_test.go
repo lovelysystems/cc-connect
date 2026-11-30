@@ -14,7 +14,7 @@ func newRunAsSignoffExecEngine(t *testing.T, mode, command string) (*Engine, *fa
 	t.Helper()
 	sudo := installFakeSudo(t, mode)
 	e := newSignoffExecEngine(t, command)
-	e.SetRunAs("target", nil)
+	e.SetRunAs("target", os.Getuid(), nil)
 	return e, sudo
 }
 
@@ -65,5 +65,17 @@ func TestSignoffExecRunAsFailedSudoCheckRunsNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Fatal("signoff_exec ran after a failed check")
+	}
+}
+
+func TestSignoffExecRunAsAnswerWithoutTheScriptFails(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	e, _ := newRunAsSignoffExecEngine(t, "answer", `touch `+ran+`; echo '{"outcome":"published"}'`)
+
+	if outcome, _ := e.runSignoffExec("", signoffExecTestInput); outcome != SignoffFailed {
+		t.Fatalf("outcome = %q, want failed", outcome)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the fake login profile ran signoff_exec")
 	}
 }

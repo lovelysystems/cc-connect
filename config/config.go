@@ -656,6 +656,13 @@ func load(path string) (*Config, error) {
 			cfg.DataDir = ".cc-connect"
 		}
 	}
+	// The API socket and the agents' CC_DATA_DIR use this path, and an agent
+	// under run_as_user starts in another folder.
+	if abs, err := filepath.Abs(cfg.DataDir); err == nil {
+		cfg.DataDir = abs
+	} else {
+		slog.Warn("config: data_dir left relative", "data_dir", cfg.DataDir, "error", err)
+	}
 	cfg.AttachmentSend = strings.ToLower(strings.TrimSpace(cfg.AttachmentSend))
 	if cfg.AttachmentSend == "" {
 		cfg.AttachmentSend = "on"

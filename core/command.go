@@ -25,13 +25,15 @@ type CommandRegistry struct {
 	mu        sync.RWMutex
 	commands  map[string]*CustomCommand // from config.toml or runtime add
 	agentDirs []string                  // directories to scan for *.md command files
-	// skipLinked skips an agent command file that readUnlinkedFile refuses.
-	skipLinked bool
+	// fileOwner is the uid passed to readUnlinkedFile for an agent command
+	// file. -1 reads every file.
+	fileOwner int
 }
 
 func NewCommandRegistry() *CommandRegistry {
 	return &CommandRegistry{
-		commands: make(map[string]*CustomCommand),
+		commands:  make(map[string]*CustomCommand),
+		fileOwner: -1,
 	}
 }
 
@@ -77,12 +79,12 @@ func (r *CommandRegistry) SetAgentDirs(dirs []string) {
 	r.agentDirs = dirs
 }
 
-// SetSkipLinked makes the registry skip an agent command file that is a
-// symlink or a hard link.
-func (r *CommandRegistry) SetSkipLinked(skip bool) {
+// SetFileOwner makes the registry read only an agent command file that
+// readUnlinkedFile accepts for uid. With -1 it reads every file.
+func (r *CommandRegistry) SetFileOwner(uid int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.skipLinked = skip
+	r.fileOwner = uid
 }
 
 // Resolve looks up a command by name. Config commands take priority, then
@@ -106,7 +108,7 @@ func (r *CommandRegistry) Resolve(name string) (*CustomCommand, bool) {
 			return c, true
 		}
 	}
-	skipLinked := r.skipLinked
+	fileOwner := r.fileOwner
 	r.mu.RUnlock()
 
 	// Scan agent command directories; try both original name and hyphenated variant
@@ -125,7 +127,7 @@ func (r *CommandRegistry) Resolve(name string) (*CustomCommand, bool) {
 			if err != nil || !strings.HasPrefix(absPath, absDir+string(filepath.Separator)) {
 				continue
 			}
-			data, err := readAgentFile(mdPath, skipLinked)
+			data, err := readAgentFile(mdPath, fileOwner)
 			if err != nil {
 				continue
 			}
@@ -174,7 +176,7 @@ func (r *CommandRegistry) ListAll() []*CustomCommand {
 			seen[strings.ToLower(name)] = true
 
 			desc := ""
-			data, err := readAgentFile(filepath.Join(dir, entry.Name()), r.skipLinked)
+			data, err := readAgentFile(filepath.Join(dir, entry.Name()), r.fileOwner)
 			if err == nil {
 				first, _, _ := strings.Cut(strings.TrimSpace(string(data)), "\n")
 				if len([]rune(first)) > 60 {

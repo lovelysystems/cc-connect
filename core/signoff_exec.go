@@ -110,7 +110,14 @@ func (e *Engine) runSignoffExec(sessionKey string, in signoffExecInput) (outcome
 	}
 	out := stdout.Bytes()
 	if runAs {
-		out = projectCommandOutput(out)
+		// Output without the begin marker came from sudo or the login shell,
+		// so the script never answered.
+		framed, ok := projectCommandFramedOutput(out)
+		if !ok {
+			slog.Error("signoff: signoff_exec did not run", "request_id", in.RequestID, "stdout", truncateStr(string(out), 2000))
+			return SignoffFailed, ""
+		}
+		out = framed
 	}
 	answer, err := parseSignoffExecOutput(out)
 	if err != nil {

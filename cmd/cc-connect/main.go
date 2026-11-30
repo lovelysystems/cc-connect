@@ -588,7 +588,12 @@ func main() {
 		// Wire shell configuration
 		shell, shellFlag, shellProfile := config.EffectiveShell(cfg, &proj)
 		engine.SetShell(shell, shellFlag, shellProfile)
-		engine.SetRunAs(proj.RunAsUser, proj.RunAsEnv)
+		runAsUID := -1
+		if proj.RunAsUser != "" {
+			// openAPISocket returned a server once every run_as_user's uid was known.
+			runAsUID = apiSrv.RunAsUserID(proj.RunAsUser)
+		}
+		engine.SetRunAs(proj.RunAsUser, runAsUID, proj.RunAsEnv)
 		engine.SetSignoffExec(proj.SignoffExec)
 
 		// Wire hooks

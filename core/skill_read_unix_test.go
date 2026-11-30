@@ -48,7 +48,7 @@ func TestSkillRegistryListAll_RunAsUserReadsOnlyUnlinkedSkillFiles(t *testing.T)
 
 	e := newTestEngine()
 	e.skills.SetDirs([]string{root})
-	e.SetRunAs("agent", nil)
+	e.SetRunAs("agent", os.Getuid(), nil)
 
 	var got []string
 	for _, s := range e.ListSkills() {
@@ -62,28 +62,25 @@ func TestSkillRegistryListAll_RunAsUserReadsOnlyUnlinkedSkillFiles(t *testing.T)
 	if err := os.Remove(filepath.Join(root, "fifo", "SKILL.md")); err != nil {
 		t.Fatal(err)
 	}
-	e.SetRunAs("", nil)
+	e.SetRunAs("", -1, nil)
 	if s := e.skills.Resolve("symlinked"); s == nil || s.Prompt != "token = \"secret\"" {
 		t.Fatalf("without run_as_user the symlinked SKILL.md = %+v, want it read", s)
 	}
 }
 
-func TestSkillRegistryListAll_RunAsUserSkipsASkillFileNotOwnedByItsFolderOwner(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("giving a file another owner needs root")
-	}
+func TestSkillRegistryListAll_RunAsUserSkipsASkillFileNotOwnedByTheRunAsUser(t *testing.T) {
 	root := t.TempDir()
 	writeSkillFile(t, filepath.Join(root, "own", "SKILL.md"), "Own skill")
-	writeSkillFile(t, filepath.Join(root, "foreign", "SKILL.md"), "Foreign skill")
-	if err := os.Chown(filepath.Join(root, "foreign", "SKILL.md"), 1, -1); err != nil {
-		t.Fatal(err)
-	}
 
 	r := NewSkillRegistry()
 	r.SetDirs([]string{root})
-	r.SetSkipLinked(true)
-	if r.Resolve("own") == nil || r.Resolve("foreign") != nil {
-		t.Fatalf("own = %v, foreign = %v; want only own read", r.Resolve("own"), r.Resolve("foreign"))
+	r.SetFileOwner(os.Getuid() + 1)
+	if s := r.Resolve("own"); s != nil {
+		t.Fatalf("a SKILL.md owned by another uid resolved to %+v", s)
+	}
+	r.SetFileOwner(os.Getuid())
+	if r.Resolve("own") == nil {
+		t.Fatal("a SKILL.md owned by the run_as_user was not read")
 	}
 }
 
@@ -110,7 +107,7 @@ func TestCommandRegistry_RunAsUserReadsOnlyUnlinkedCommandFiles(t *testing.T) {
 
 	e := newTestEngine()
 	e.commands.SetAgentDirs([]string{dir})
-	e.SetRunAs("agent", nil)
+	e.SetRunAs("agent", os.Getuid(), nil)
 
 	if c, ok := e.commands.Resolve("plain"); !ok || c.Prompt != "Plain prompt" {
 		t.Fatalf("plain = %+v, %v; want it read", c, ok)
@@ -126,7 +123,7 @@ func TestCommandRegistry_RunAsUserReadsOnlyUnlinkedCommandFiles(t *testing.T) {
 		}
 	}
 
-	e.SetRunAs("", nil)
+	e.SetRunAs("", -1, nil)
 	if c, ok := e.commands.Resolve("symlinked"); !ok || c.Prompt != "token = \"secret\"" {
 		t.Fatalf("without run_as_user symlinked = %+v, %v; want it read", c, ok)
 	}
@@ -143,10 +140,10 @@ func TestReadHeartbeatMD_RunAsUserSkipsLinkedFiles(t *testing.T) {
 		if err := link(secret, filepath.Join(dir, "HEARTBEAT.md")); err != nil {
 			t.Fatal(err)
 		}
-		if got := readHeartbeatMD(dir, true); got != "" {
+		if got := readHeartbeatMD(dir, os.Getuid()); got != "" {
 			t.Errorf("%s HEARTBEAT.md under run_as_user = %q, want it skipped", name, got)
 		}
-		if got := readHeartbeatMD(dir, false); got != "token = \"secret\"" {
+		if got := readHeartbeatMD(dir, -1); got != "token = \"secret\"" {
 			t.Errorf("%s HEARTBEAT.md without run_as_user = %q, want it read", name, got)
 		}
 	}
@@ -155,7 +152,7 @@ func TestReadHeartbeatMD_RunAsUserSkipsLinkedFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "HEARTBEAT.md"), []byte("- check inbox"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := readHeartbeatMD(dir, true); got != "- check inbox" {
+	if got := readHeartbeatMD(dir, os.Getuid()); got != "- check inbox" {
 		t.Errorf("plain HEARTBEAT.md under run_as_user = %q, want it read", got)
 	}
 }
@@ -173,7 +170,7 @@ func TestCmdMemory_RunAsUserDoesNotShowALinkedProjectFile(t *testing.T) {
 	show := func(runAs string) []string {
 		p := &stubPlatformEngine{n: "test"}
 		e := NewEngine("test", &stubMemoryAgentFull{projectFile: projectFile}, []Platform{p}, "", LangEnglish)
-		e.SetRunAs(runAs, nil)
+		e.SetRunAs(runAs, os.Getuid(), nil)
 		msg := &Message{SessionKey: "test:ch:user1", Content: "/memory", ReplyCtx: "ctx"}
 		e.handleCommand(p, msg, msg.Content)
 		return p.getSent()
@@ -185,5 +182,51 @@ func TestCmdMemory_RunAsUserDoesNotShowALinkedProjectFile(t *testing.T) {
 	}
 	if sent := show(""); !slices.ContainsFunc(sent, func(s string) bool { return strings.Contains(s, "secret") }) {
 		t.Fatalf("without run_as_user /memory = %q, want the file shown", sent)
+	}
+}
+
+func TestCommandRegistry_RunAsUserSkipsACommandFolderLinkedToCCConnectsFolder(t *testing.T) {
+	ccConnectClaude := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ccConnectClaude, "CLAUDE.md"), []byte("cc-connect's own memory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commands := filepath.Join(t.TempDir(), "commands")
+	if err := os.Symlink(ccConnectClaude, commands); err != nil {
+		t.Fatal(err)
+	}
+
+	e := newTestEngine()
+	e.commands.SetAgentDirs([]string{commands})
+	e.SetRunAs("agent", os.Getuid()+1, nil)
+
+	if c, ok := e.commands.Resolve("CLAUDE"); ok {
+		t.Fatalf("run_as_user resolved /CLAUDE to %q", c.Prompt)
+	}
+
+	e.SetRunAs("agent", os.Getuid(), nil)
+	if _, ok := e.commands.Resolve("CLAUDE"); !ok {
+		t.Fatal("a symlinked command folder whose files the run_as_user owns was not read")
+	}
+}
+
+func TestReadAgentFile_WarnsOncePerRefusedPath(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(secret, []byte("token = \"secret\""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "CLAUDE.md")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatal(err)
+	}
+	logs, restore := captureSlog(t)
+	defer restore()
+
+	for range 2 {
+		if _, err := readAgentFile(link, os.Getuid()); err == nil {
+			t.Fatal("read a symlinked agent file under run_as_user")
+		}
+	}
+	if n := strings.Count(logs.String(), `"level":"WARN"`); n != 1 {
+		t.Fatalf("warnings = %d, want 1: %s", n, logs.String())
 	}
 }

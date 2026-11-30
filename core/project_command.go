@@ -35,20 +35,29 @@ const (
 // stops. Output without a begin marker line comes back whole, since the
 // script never started and what sudo or the login shell printed explains why.
 func projectCommandOutput(out []byte) []byte {
+	if framed, ok := projectCommandFramedOutput(out); ok {
+		return framed
+	}
+	return out
+}
+
+// projectCommandFramedOutput returns what projectCommandOutput returns for
+// output with a begin marker line, and false for output without one.
+func projectCommandFramedOutput(out []byte) ([]byte, bool) {
 	begin := []byte(projectCmdBeginMarker + "\n")
 	start := 0
 	if !bytes.HasPrefix(out, begin) {
 		i := bytes.Index(out, append([]byte("\n"), begin...))
 		if i < 0 {
-			return out
+			return nil, false
 		}
 		start = i + 1
 	}
 	rest := bytes.TrimPrefix(out[start+len(begin):], append([]byte("\n"), begin...))
 	if stop := bytes.Index(rest, []byte("\n"+projectCmdEndMarker+"\n")); stop >= 0 {
-		return rest[:stop]
+		return rest[:stop], true
 	}
-	return rest
+	return rest, true
 }
 
 // commandLineWriter splits what a command writes on one stream into lines and
