@@ -351,7 +351,7 @@ func (hs *HeartbeatScheduler) execute(entry *heartbeatEntry) {
 
 	prompt := cfg.Prompt
 	if prompt == "" {
-		prompt = readHeartbeatMD(entry.workDir)
+		prompt = readHeartbeatMD(entry.workDir, entry.engine.projectRunAs.IsolationMode())
 	}
 	if prompt == "" {
 		prompt = defaultHeartbeatPrompt
@@ -391,7 +391,9 @@ const defaultHeartbeatPrompt = `This is a periodic heartbeat check. Please brief
 - Current project status
 If nothing needs attention, respond briefly that all is well.`
 
-func readHeartbeatMD(workDir string) string {
+// readHeartbeatMD reads the heartbeat prompt from the work dir. With
+// skipLinked it skips a file that readUnlinkedFile refuses.
+func readHeartbeatMD(workDir string, skipLinked bool) string {
 	if workDir == "" {
 		return ""
 	}
@@ -400,7 +402,7 @@ func readHeartbeatMD(workDir string) string {
 		filepath.Join(workDir, "heartbeat.md"),
 	}
 	for _, path := range candidates {
-		data, err := os.ReadFile(path)
+		data, err := readAgentFile(path, skipLinked)
 		if err == nil {
 			content := strings.TrimSpace(string(data))
 			if content != "" {

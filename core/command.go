@@ -25,6 +25,8 @@ type CommandRegistry struct {
 	mu        sync.RWMutex
 	commands  map[string]*CustomCommand // from config.toml or runtime add
 	agentDirs []string                  // directories to scan for *.md command files
+	// skipLinked skips an agent command file that readUnlinkedFile refuses.
+	skipLinked bool
 }
 
 func NewCommandRegistry() *CommandRegistry {
@@ -75,6 +77,14 @@ func (r *CommandRegistry) SetAgentDirs(dirs []string) {
 	r.agentDirs = dirs
 }
 
+// SetSkipLinked makes the registry skip an agent command file that is a
+// symlink or a hard link.
+func (r *CommandRegistry) SetSkipLinked(skip bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.skipLinked = skip
+}
+
 // Resolve looks up a command by name. Config commands take priority, then
 // agent command directories are scanned for a matching .md file.
 // Hyphens and underscores are treated as equivalent so that Telegram-sanitized
@@ -96,6 +106,7 @@ func (r *CommandRegistry) Resolve(name string) (*CustomCommand, bool) {
 			return c, true
 		}
 	}
+	skipLinked := r.skipLinked
 	r.mu.RUnlock()
 
 	// Scan agent command directories; try both original name and hyphenated variant
@@ -114,7 +125,7 @@ func (r *CommandRegistry) Resolve(name string) (*CustomCommand, bool) {
 			if err != nil || !strings.HasPrefix(absPath, absDir+string(filepath.Separator)) {
 				continue
 			}
-			data, err := os.ReadFile(mdPath)
+			data, err := readAgentFile(mdPath, skipLinked)
 			if err != nil {
 				continue
 			}
@@ -163,7 +174,7 @@ func (r *CommandRegistry) ListAll() []*CustomCommand {
 			seen[strings.ToLower(name)] = true
 
 			desc := ""
-			data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			data, err := readAgentFile(filepath.Join(dir, entry.Name()), r.skipLinked)
 			if err == nil {
 				first, _, _ := strings.Cut(strings.TrimSpace(string(data)), "\n")
 				if len([]rune(first)) > 60 {

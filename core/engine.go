@@ -894,6 +894,8 @@ func (e *Engine) SetHooks(hm *HookManager) {
 // SetHooks, which hands them to the hook manager.
 func (e *Engine) SetRunAs(user string, env []string) {
 	e.projectRunAs = SpawnOptions{RunAsUser: user, EnvAllowlist: append([]string(nil), env...)}
+	e.skills.SetSkipLinked(user != "")
+	e.commands.SetSkipLinked(user != "")
 }
 
 // commandSpawnOptions returns a copy of the spawn options project commands
@@ -14080,7 +14082,7 @@ func (e *Engine) showMemoryFile(p Platform, msg *Message, filePath string, isGlo
 		return
 	}
 
-	data, err := os.ReadFile(filePath)
+	data, err := readAgentFile(filePath, !isGlobal && e.projectRunAs.IsolationMode())
 	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
 		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgMemoryEmpty), filePath))
 		return

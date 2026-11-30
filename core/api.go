@@ -392,8 +392,9 @@ func (s *APIServer) handleCronAdd(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		return
 	}
-	// The job's permission mode stays the project's own.
-	if caller.scoped && req.Mode != "" {
+	// The job's permission mode stays the project's own, and the agent enters
+	// a work_dir as cc-connect's user before it switches to its own.
+	if caller.scoped && (req.Mode != "" || req.WorkDir != "") {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
@@ -620,7 +621,7 @@ func (s *APIServer) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
-	if caller.scoped && field == "Mode" {
+	if caller.scoped && (field == "Mode" || field == "WorkDir") {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
@@ -697,8 +698,9 @@ func (s *APIServer) handleTimerAdd(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		return
 	}
-	// The job's permission mode stays the project's own.
-	if caller.scoped && req.Mode != "" {
+	// The job's permission mode stays the project's own, and the agent enters
+	// a work_dir as cc-connect's user before it switches to its own.
+	if caller.scoped && (req.Mode != "" || req.WorkDir != "") {
 		http.Error(w, apiForbidden, http.StatusForbidden)
 		return
 	}
