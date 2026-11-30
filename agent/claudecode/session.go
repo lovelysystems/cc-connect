@@ -623,10 +623,8 @@ func resultSubtype(raw map[string]any) string {
 	return ""
 }
 
-// handleRateLimit logs Claude Code's report on the account's usage window as
-// one "claude usage limit" line. Alerts match on the message and attribute
-// names, and the level follows the status so a nearly used-up or used-up
-// account stands out. Fields missing from the report are left out of the line.
+// handleRateLimit logs Claude Code's report on the account's usage window.
+// Log alerts match on the message and attribute names.
 func (cs *claudeSession) handleRateLimit(raw map[string]any) {
 	info, _ := raw["rate_limit_info"].(map[string]any)
 	status, _ := info["status"].(string)
@@ -659,9 +657,8 @@ func (cs *claudeSession) handleRateLimit(raw map[string]any) {
 	slog.Log(cs.ctx, level, "claude usage limit", attrs...)
 }
 
-// logFailedTurn logs "claude turn failed" when Claude Code reports that the
-// turn ended in an error. Alerts match on the flags, never on the error text,
-// whose wording changes between Claude Code versions.
+// logFailedTurn logs a turn that Claude Code reports as ended in an error.
+// Log alerts match on the message and attribute names.
 func (cs *claudeSession) logFailedTurn(raw map[string]any) {
 	isError, _ := raw["is_error"].(bool)
 	subtype := resultSubtype(raw)

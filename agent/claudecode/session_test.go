@@ -1191,8 +1191,6 @@ func TestAskUserQuestionResultCarriesToolName(t *testing.T) {
 	}
 }
 
-// captureLogs routes the default slog logger, at debug level and in JSON,
-// into a buffer for the rest of the test.
 func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
@@ -1202,7 +1200,6 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-// logRecords returns the captured records whose message is msg.
 func logRecords(t *testing.T, buf *bytes.Buffer, msg string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
