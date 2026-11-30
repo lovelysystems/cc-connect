@@ -17,6 +17,8 @@ entry that graduated upstream at the re-base keeps its final marker there.
 
 ### Unreleased
 
+### 2026-11-30 / v1.5.0-ls.7
+
 #### Fix
 
 - **core**: with `run_as_user`, run `/shell`, `!`, custom-command, cron, timer and webhook `exec`,
